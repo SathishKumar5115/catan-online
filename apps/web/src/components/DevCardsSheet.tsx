@@ -10,6 +10,7 @@ import {
 import { getDevCardUrl, type ArtManifest } from '../lib/art.js';
 import { DEV_CARD_META, RESOURCE_META } from '../lib/theme.js';
 import { hasActionType } from '../board/legal-spots.js';
+import { IconCross } from './Icons.js';
 import { ResourceCard } from './ResourceIcon.js';
 
 interface DevCardsSheetProps {
@@ -67,7 +68,9 @@ export function DevCardsSheet({
       return 'Already played a card this turn';
     }
     if (card.type === 'knight' && !hasActionType(legal, 'PLAY_KNIGHT')) {
-      return anyPlayableLegal ? 'Cannot play right now' : 'Already played a card this turn';
+      return anyPlayableLegal
+        ? 'Cannot play right now'
+        : 'Already played a card this turn';
     }
     if (
       card.type === 'roadBuilding' &&
@@ -107,19 +110,19 @@ export function DevCardsSheet({
       aria-label="Development cards"
     >
       <div
-        className={`max-h-[85vh] w-full overflow-y-auto border-2 border-purple-300 bg-white p-5 shadow-2xl ${
-          isPhone ? 'rounded-t-3xl' : 'max-w-lg rounded-2xl'
+        className={`parchment-panel max-h-[85vh] w-full overflow-y-auto p-5 shadow-2xl ${
+          isPhone ? 'rounded-t-2xl' : 'max-w-lg'
         }`}
       >
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900">
+            <h2 className="font-display text-lg font-extrabold text-slate-900">
               Development Cards ({devCards.length})
             </h2>
             {vpCards.length > 0 && (
-              <p className="text-xs font-bold text-purple-700">
+              <p className="text-xs font-bold text-[#6D28D9]">
                 Includes {vpCards.length} hidden Victory Point{' '}
-                {vpCards.length === 1 ? 'card' : 'cards'} (automatically counted)
+                {vpCards.length === 1 ? 'card' : 'cards'}
               </p>
             )}
           </div>
@@ -127,15 +130,15 @@ export function DevCardsSheet({
             type="button"
             onClick={onClose}
             aria-label="Close development cards"
-            className="rounded-lg px-2.5 py-1 text-lg font-bold text-slate-500 hover:bg-slate-100"
+            className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-black/10 text-slate-800 hover:bg-black/20"
           >
-            ×
+            <IconCross size={16} />
           </button>
         </div>
 
         {subPicker === 'yearOfPlenty' && (
-          <div className="mb-4 rounded-2xl border-2 border-purple-400 bg-purple-50 p-4">
-            <h3 className="text-sm font-extrabold text-purple-950">
+          <div className="stone-panel mb-4 p-3.5">
+            <h3 className="font-display text-sm font-extrabold text-slate-900">
               Year of Plenty: Pick {yopNeed}{' '}
               {yopNeed === 1 ? 'resource' : 'resources'} from bank
             </h3>
@@ -150,7 +153,7 @@ export function DevCardsSheet({
                     data-testid={`yop-pick-${res}`}
                     disabled={!ok}
                     onClick={() => setYopPicks((p) => [...p, res])}
-                    className="flex flex-col items-center gap-1 rounded-xl border border-purple-200 bg-white p-2 hover:bg-purple-100 disabled:opacity-40"
+                    className="parchment-panel flex flex-col items-center gap-1 p-2 disabled:opacity-40"
                   >
                     <ResourceCard
                       resource={res}
@@ -158,7 +161,7 @@ export function DevCardsSheet({
                       size="sm"
                       count={countPicked > 0 ? countPicked : undefined}
                     />
-                    <span className="text-[11px] font-bold text-slate-700">
+                    <span className="font-display text-[11px] font-extrabold text-slate-800">
                       {RESOURCE_META[res].short} ({view.bank[res]})
                     </span>
                   </button>
@@ -172,7 +175,7 @@ export function DevCardsSheet({
                   setYopPicks([]);
                   setSubPicker(null);
                 }}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700"
+                className="font-display rounded-[6px] bg-black/10 px-3 py-1.5 text-xs font-extrabold text-slate-800"
               >
                 Back
               </button>
@@ -181,7 +184,7 @@ export function DevCardsSheet({
                   <button
                     type="button"
                     onClick={() => setYopPicks([])}
-                    className="rounded-xl border border-purple-300 bg-white px-3 py-2 text-xs font-bold text-purple-800"
+                    className="font-display rounded-[6px] bg-black/10 px-3 py-1.5 text-xs font-extrabold text-slate-800"
                   >
                     Clear
                   </button>
@@ -196,7 +199,7 @@ export function DevCardsSheet({
                     setSubPicker(null);
                     onClose();
                   }}
-                  className="rounded-xl bg-purple-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-purple-800 disabled:opacity-40"
+                  className="tile-btn tile-btn-green font-display h-9 px-4 text-xs font-extrabold"
                 >
                   Take {yopPicks.length}/{yopNeed}
                 </button>
@@ -206,9 +209,9 @@ export function DevCardsSheet({
         )}
 
         {subPicker === 'monopoly' && (
-          <div className="mb-4 rounded-2xl border-2 border-purple-400 bg-purple-50 p-4">
-            <h3 className="text-sm font-extrabold text-purple-950">
-              Monopoly: Name a resource to claim from all opponents
+          <div className="stone-panel mb-4 p-3.5">
+            <h3 className="font-display text-sm font-extrabold text-slate-900">
+              Monopoly: Name a resource to take from every opponent
             </h3>
             <div className="mt-3 grid grid-cols-5 gap-2">
               {RESOURCES.map((res) => (
@@ -222,10 +225,10 @@ export function DevCardsSheet({
                     setSubPicker(null);
                     onClose();
                   }}
-                  className="flex flex-col items-center gap-1 rounded-xl border border-purple-200 bg-white p-2 hover:border-purple-600 hover:bg-purple-100"
+                  className="parchment-panel flex flex-col items-center gap-1 p-2 hover:brightness-105"
                 >
                   <ResourceCard resource={res} manifest={manifest} size="sm" />
-                  <span className="text-[11px] font-bold text-slate-800">
+                  <span className="font-display text-[11px] font-extrabold text-slate-900">
                     {RESOURCE_META[res].short}
                   </span>
                 </button>
@@ -234,7 +237,7 @@ export function DevCardsSheet({
             <button
               type="button"
               onClick={() => setSubPicker(null)}
-              className="mt-3 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
+              className="font-display mt-3 rounded-[6px] bg-black/10 px-3 py-1.5 text-xs font-extrabold text-slate-800"
             >
               Back
             </button>
@@ -242,7 +245,7 @@ export function DevCardsSheet({
         )}
 
         {devCards.length === 0 ? (
-          <p className="py-8 text-center text-sm font-semibold text-slate-500">
+          <p className="py-8 text-center text-sm font-semibold text-slate-600">
             You do not hold any development cards yet.
           </p>
         ) : (
@@ -255,27 +258,27 @@ export function DevCardsSheet({
                 <div
                   key={card.id}
                   data-testid={`dev-card-${card.type}`}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3"
+                  className="stone-panel flex items-center gap-3 p-3"
                 >
                   {artUrl ? (
                     <img
                       src={artUrl}
                       alt={meta.title}
-                      className="h-16 w-12 shrink-0 rounded-lg object-cover shadow"
+                      className="h-16 w-12 shrink-0 rounded-[5px] object-contain shadow"
                     />
                   ) : (
-                    <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-purple-900 bg-purple-700 text-center text-[10px] font-extrabold text-amber-200 shadow">
+                    <div className="font-display flex h-16 w-12 shrink-0 items-center justify-center rounded-[5px] bg-[#6D28D9] text-center text-[10px] font-extrabold text-amber-200 shadow">
                       {meta.title}
                     </div>
                   )}
 
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-extrabold text-slate-900">
+                    <div className="font-display text-sm font-extrabold text-slate-900">
                       {meta.title}
                     </div>
-                    <p className="text-xs text-slate-600">{meta.summary}</p>
+                    <p className="text-xs text-slate-700">{meta.summary}</p>
                     {reason && (
-                      <p className="mt-1 text-[11px] font-bold text-amber-800">
+                      <p className="font-display mt-1 text-[11px] font-extrabold text-[#92400E]">
                         {reason}
                       </p>
                     )}
@@ -299,7 +302,7 @@ export function DevCardsSheet({
                         setSubPicker('monopoly');
                       }
                     }}
-                    className="min-h-10 shrink-0 rounded-xl bg-purple-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                    className="tile-btn tile-btn-green font-display h-11 shrink-0 px-4 text-xs font-extrabold"
                   >
                     Play
                   </button>
@@ -308,11 +311,9 @@ export function DevCardsSheet({
             })}
 
             {vpCards.length > 0 && (
-              <div className="rounded-2xl border border-purple-200 bg-purple-50/70 p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase text-purple-900">
-                    Victory Point Cards (Kept · +{vpCards.length} VP)
-                  </span>
+              <div className="stone-panel p-3">
+                <div className="font-display mb-2 text-xs font-extrabold uppercase text-[#6D28D9]">
+                  Victory Point Cards (Kept · +{vpCards.length} VP)
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {vpCards.map((card) => {
@@ -327,12 +328,12 @@ export function DevCardsSheet({
                         key={card.id}
                         src={artUrl}
                         alt="Victory Point card"
-                        className="h-16 w-12 rounded-lg object-cover shadow"
+                        className="h-16 w-12 rounded-[5px] object-contain shadow"
                       />
                     ) : (
                       <div
                         key={card.id}
-                        className="flex h-16 w-12 items-center justify-center rounded-lg border-2 border-purple-900 bg-purple-700 text-xs font-extrabold text-amber-300 shadow"
+                        className="font-display flex h-16 w-12 items-center justify-center rounded-[5px] bg-[#6D28D9] text-xs font-extrabold text-amber-300 shadow"
                       >
                         +1 VP
                       </div>

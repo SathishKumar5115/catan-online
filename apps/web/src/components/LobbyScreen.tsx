@@ -1,15 +1,28 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   SEAT_COLORS,
+  TURN_TIMER_OPTIONS,
   type AuthUser,
   type PublicRoomInfo,
   type SeatColor,
+  type TurnTimerOption,
   type UpdateRoomSettings,
   type ViewerIdentity,
 } from '@catan/shared';
 import { buildJoinLink } from '../lib/session.js';
 import { SEAT_STYLES } from '../lib/theme.js';
-import { SeatMark } from './SeatMark.js';
+import {
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCrown,
+  IconFlag,
+  IconSettings,
+  IconSettlement,
+  IconUser,
+} from './Icons.js';
+import { ChatBox } from './LogChatPanel.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 
 interface LobbyScreenProps {
   room: PublicRoomInfo;
@@ -26,10 +39,21 @@ interface LobbyScreenProps {
   onUpdateSettings: (patch: UpdateRoomSettings) => void;
   onToggleReady: () => void;
   onStart: () => void;
+  onSendChat: (text: string) => boolean;
   onClaimRejoinCode: (code: string) => void;
   onOpenSettings: () => void;
 }
 
+function formatTimerOption(v: TurnTimerOption): string {
+  return v === null ? 'Off' : `${v}s`;
+}
+
+/**
+ * Colonist-style 3-column room lobby on blue sea surface:
+ * Left: Players (n/6) + colour picker + READY tags
+ * Centre: Room code + Copy link + picture-tile Settings (5-6 rule & Turn Timer stepper) + green Start button
+ * Right: Room chat
+ */
 export function LobbyScreen({
   room,
   you,
@@ -45,6 +69,7 @@ export function LobbyScreen({
   onUpdateSettings,
   onToggleReady,
   onStart,
+  onSendChat,
   onClaimRejoinCode,
   onOpenSettings,
 }: LobbyScreenProps) {
@@ -55,8 +80,7 @@ export function LobbyScreen({
       .map((m) => m.color),
   );
 
-  const firstFreeColor =
-    SEAT_COLORS.find((c) => !takenColors.has(c)) ?? 'red';
+  const firstFreeColor = SEAT_COLORS.find((c) => !takenColors.has(c)) ?? 'red';
   const defaultColor: SeatColor =
     me?.color ??
     (user && !takenColors.has(user.preferredColor)
@@ -128,122 +152,110 @@ export function LobbyScreen({
     }
   };
 
+  const timerIdx = Math.max(
+    0,
+    TURN_TIMER_OPTIONS.indexOf(room.settings.turnTimer),
+  );
+  const stepTimer = (delta: number) => {
+    if (!you.isHost) return;
+    const nextIdx = Math.max(
+      0,
+      Math.min(TURN_TIMER_OPTIONS.length - 1, timerIdx + delta),
+    );
+    onUpdateSettings({ turnTimer: TURN_TIMER_OPTIONS[nextIdx]! });
+  };
+
   return (
-    <div className="flex min-h-full flex-col bg-[#e8f1f8]">
-      <header className="border-b border-slate-200 bg-white px-4 py-3 shadow-sm">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="rounded-xl bg-sky-600 px-3 py-1 font-mono text-lg font-extrabold tracking-widest text-white">
-              {room.roomCode}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              className="rounded-xl border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50"
-            >
-              {copiedLink ? 'Link copied!' : 'Copy link'}
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            >
-              Settings
-            </button>
-            <button
-              type="button"
-              onClick={onLeave}
-              className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
-            >
-              Leave
-            </button>
-          </div>
+    <div className="sea-surface flex min-h-full flex-col text-slate-900">
+      <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="parchment-panel flex h-9 w-9 items-center justify-center text-[#D92B2B]">
+            <IconSettlement size={22} />
+          </span>
+          <span className="font-display text-lg font-extrabold text-white drop-shadow">
+            Catan Room Lobby
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Settings"
+            className="round-icon-btn h-10 w-10"
+          >
+            <IconSettings size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="tile-btn tile-btn-red font-display h-10 px-4 text-xs font-extrabold"
+          >
+            Leave
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-5xl flex-1 gap-5 p-4 lg:grid-cols-12">
-        {/* Left: Players + Join/Colour */}
-        <section className="space-y-4 lg:col-span-7">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-4 px-4 pb-6 lg:grid-cols-12">
+        {/* LEFT COLUMN: Players (n/6) + Join form / Colour picker */}
+        <section className="flex flex-col gap-3 lg:col-span-4">
           {!me && (
             <form
               onSubmit={handleJoinSubmit}
-              className="rounded-2xl border-2 border-sky-300 bg-white p-5 shadow-sm"
+              className="parchment-panel space-y-3 p-4"
             >
-              <h2 className="text-lg font-extrabold text-slate-900">
-                Take a seat in {room.roomCode}
+              <h2 className="font-display text-base font-extrabold text-slate-900">
+                Take a seat
               </h2>
-              <div className="mt-3 space-y-3">
-                <div>
-                  <label
-                    htmlFor="lobby-name"
-                    className="mb-1 block text-xs font-bold uppercase text-slate-600"
-                  >
-                    Your name
-                  </label>
-                  <input
-                    id="lobby-name"
-                    data-testid="lobby-name-input"
-                    type="text"
-                    required
-                    maxLength={32}
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="Display name"
-                    className="w-full rounded-xl border-2 border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-sky-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <span className="mb-1.5 block text-xs font-bold uppercase text-slate-600">
-                    Choose colour
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {SEAT_COLORS.map((c) => {
-                      const disabled = takenColors.has(c);
-                      const active = selectedColor === c;
-                      return (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={disabled}
-                          data-testid={`pick-color-${c}`}
-                          onClick={() => handlePickColor(c)}
-                          className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold ${
-                            active
-                              ? 'border-sky-600 bg-sky-50 text-slate-900'
-                              : disabled
-                                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-50'
-                                : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
-                          }`}
-                        >
-                          <SeatMark color={c} colorBlind={colorBlind} size={20} />
-                          <span>{SEAT_STYLES[c].label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  data-testid="lobby-join-submit"
-                  className="w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-extrabold text-white shadow hover:bg-emerald-700"
-                >
-                  Join Table
-                </button>
+              <input
+                id="lobby-name"
+                data-testid="lobby-name-input"
+                type="text"
+                required
+                maxLength={32}
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="Your display name"
+                className="w-full rounded-[6px] border border-[#B1AA98] bg-[#FAF6EC] px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none"
+              />
+              <div className="grid grid-cols-3 gap-1.5">
+                {SEAT_COLORS.map((c) => {
+                  const disabled = takenColors.has(c);
+                  const active = selectedColor === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={disabled}
+                      data-testid={`pick-color-${c}`}
+                      onClick={() => handlePickColor(c)}
+                      className={`stone-panel flex items-center gap-1.5 px-2 py-1.5 text-xs font-extrabold ${
+                        active ? 'ring-2 ring-[#FFD54A]' : ''
+                      } ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
+                    >
+                      <PlayerAvatar color={c} colorBlind={colorBlind} size={20} />
+                      <span className="font-display">{SEAT_STYLES[c].label}</span>
+                    </button>
+                  );
+                })}
               </div>
+              <button
+                type="submit"
+                data-testid="lobby-join-submit"
+                className="tile-btn tile-btn-green font-display h-11 w-full text-sm font-extrabold"
+              >
+                Join Table
+              </button>
             </form>
           )}
 
-          <div className="rounded-2xl border-2 border-slate-200 bg-white p-5 shadow-sm">
+          <div className="parchment-panel flex-1 p-4">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-extrabold text-slate-900">
+              <h2 className="font-display text-base font-extrabold text-slate-900">
                 Players ({room.members.length}/6)
               </h2>
-              <span className="text-xs font-semibold text-slate-500">
-                {room.members.length >= 5
-                  ? '5–6 Player Board (30 hexes)'
-                  : 'Base Board (19 hexes)'}
+              <span className="font-display text-[11px] font-extrabold text-slate-600">
+                {room.members.length >= 5 ? '5–6 Board' : 'Base Board'}
               </span>
             </div>
 
@@ -252,58 +264,51 @@ export function LobbyScreen({
                 <div
                   key={m.memberId}
                   data-testid={`lobby-member-${m.name}`}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
+                  className={`${
+                    m.memberId === you.memberId ? 'parchment-panel' : 'stone-panel'
+                  } flex items-center justify-between px-2.5 py-2`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <SeatMark
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PlayerAvatar
                       color={m.color}
                       colorBlind={colorBlind}
-                      size={26}
+                      size={34}
                     />
-                    <div>
-                      <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                        <span>{m.name}</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="font-display truncate text-sm font-extrabold text-slate-900">
+                          {m.name}
+                        </span>
                         {m.isHost && (
-                          <span
-                            title="Host"
-                            className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950"
-                          >
-                            ★ Host
-                          </span>
-                        )}
-                        {m.memberId === you.memberId && (
-                          <span className="text-xs font-bold text-sky-700">
-                            (You)
+                          <span title="Host" className="text-[#D97706]">
+                            <IconCrown size={14} />
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                      <div className="flex items-center gap-1 text-[10px] font-bold text-slate-600">
                         <span
                           className={`inline-block h-2 w-2 rounded-full ${
-                            m.connected ? 'bg-emerald-500' : 'bg-amber-500'
+                            m.connected ? 'bg-[#16A34A]' : 'bg-[#EA580C]'
                           }`}
                         />
-                        <span>{m.connected ? 'Connected' : 'Reconnecting'}</span>
+                        <span>{m.connected ? 'Online' : 'Reconnecting'}</span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                        m.ready
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {m.ready ? '✓ Ready' : 'Not ready'}
-                    </span>
+                  <div className="flex items-center gap-1.5">
+                    {m.ready && (
+                      <span className="font-display inline-flex items-center gap-0.5 rounded-[4px] bg-[#16A34A] px-2 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                        <IconCheck size={11} />
+                        READY
+                      </span>
+                    )}
                     {you.isHost && !m.isHost && (
                       <button
                         type="button"
                         onClick={() => onKick(m.memberId)}
                         aria-label={`Kick ${m.name}`}
-                        className="rounded-lg border border-red-200 bg-white px-2 py-1 text-xs font-bold text-red-700 hover:bg-red-50"
+                        className="font-display rounded bg-[#C62828] px-2 py-0.5 text-[10px] font-extrabold text-white hover:bg-[#991B1B]"
                       >
                         Kick
                       </button>
@@ -314,11 +319,11 @@ export function LobbyScreen({
             </div>
 
             {me && (
-              <div className="mt-4 border-t border-slate-200 pt-4">
-                <span className="mb-2 block text-xs font-bold uppercase text-slate-600">
-                  Your seat colour
-                </span>
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              <div className="mt-4 border-t border-[#C9BD9C] pt-3">
+                <div className="font-display mb-1.5 text-[11px] font-extrabold uppercase text-slate-700">
+                  Your Colour
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
                   {SEAT_COLORS.map((c) => {
                     const taken = takenColors.has(c);
                     const active = me.color === c;
@@ -329,158 +334,200 @@ export function LobbyScreen({
                         disabled={taken}
                         data-testid={`lobby-color-${c}`}
                         onClick={() => handlePickColor(c)}
+                        title={SEAT_STYLES[c].label}
                         aria-label={`Choose ${SEAT_STYLES[c].label}`}
-                        className={`flex flex-col items-center gap-1 rounded-xl border-2 py-2 text-[11px] font-extrabold ${
+                        className={`flex items-center justify-center rounded-full p-1 ${
                           active
-                            ? 'border-sky-600 bg-sky-50 text-slate-900'
+                            ? 'ring-3 ring-[#FFD54A]'
                             : taken
-                              ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-45'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              ? 'cursor-not-allowed opacity-35'
+                              : 'hover:scale-105'
                         }`}
                       >
-                        <SeatMark color={c} colorBlind={colorBlind} size={22} />
-                        <span>{SEAT_STYLES[c].label}</span>
+                        <PlayerAvatar
+                          color={c}
+                          colorBlind={colorBlind}
+                          size={28}
+                        />
                       </button>
                     );
                   })}
                 </div>
               </div>
             )}
+
+            {you.rejoinCode && (
+              <div className="stone-panel mt-4 flex items-center justify-between px-3 py-2">
+                <div>
+                  <div className="font-display text-[10px] font-extrabold uppercase text-slate-600">
+                    Rejoin Code
+                  </div>
+                  <div className="font-display text-sm font-extrabold tracking-widest text-slate-900">
+                    {you.rejoinCode}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyRejoin()}
+                  className="tile-btn font-display h-8 px-3 text-[11px] font-extrabold"
+                >
+                  {copiedRejoin ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            )}
+
+            {!me && (
+              <form onSubmit={handleRejoinSubmit} className="mt-3 flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={10}
+                  value={rejoinInput}
+                  onChange={(e) => setRejoinInput(e.target.value.toUpperCase())}
+                  placeholder="Rejoin code"
+                  className="font-display min-w-0 flex-1 rounded-[5px] border border-[#B1AA98] bg-[#FAF6EC] px-2.5 py-1.5 text-xs font-extrabold"
+                />
+                <button
+                  type="submit"
+                  className="tile-btn font-display h-8 px-3 text-xs font-extrabold"
+                >
+                  Rejoin
+                </button>
+              </form>
+            )}
           </div>
         </section>
 
-        {/* Right: Settings + Actions + Rejoin code */}
-        <section className="space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border-2 border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-3 text-base font-extrabold text-slate-900">
-              Room Settings{' '}
-              {!you.isHost && (
-                <span className="text-xs font-semibold text-slate-500">
-                  (Host controls)
-                </span>
-              )}
-            </h2>
+        {/* CENTRE COLUMN: Room Code + Picture-tile Settings + Start Button */}
+        <section className="flex flex-col gap-3 lg:col-span-4">
+          <div className="parchment-panel flex flex-1 flex-col justify-between p-4">
+            <div className="space-y-4">
+              {/* Room Code + Copy link */}
+              <div className="stone-panel flex items-center justify-between gap-2 p-3">
+                <div>
+                  <div className="font-display text-[10px] font-extrabold uppercase tracking-wide text-slate-600">
+                    Room Code
+                  </div>
+                  <div className="font-display text-2xl font-extrabold tracking-widest text-[#1561A8]">
+                    {room.roomCode}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="tile-btn font-display h-10 px-3.5 text-xs font-extrabold"
+                >
+                  {copiedLink ? 'Copied!' : 'Copy link'}
+                </button>
+              </div>
 
-            <div className="space-y-3 text-sm">
+              {/* 5-6 Player Rule picture tiles (only when 5 or 6 seated) */}
               {room.showFiveSixRule && (
                 <div>
-                  <label
-                    htmlFor="setting-56-rule"
-                    className="mb-1 block text-xs font-bold uppercase text-slate-600"
-                  >
-                    5–6 Player Turn Rule
-                  </label>
-                  <select
-                    id="setting-56-rule"
-                    data-testid="setting-56-rule"
-                    disabled={!you.isHost}
-                    value={room.settings.fiveSixRule}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        fiveSixRule: e.target.value as 'paired' | 'specialBuild',
-                      })
-                    }
-                    className="w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 disabled:bg-slate-100"
-                  >
-                    <option value="paired">
-                      Paired Players (Official 2021+)
-                    </option>
-                    <option value="specialBuild">
-                      Special Build Phase (Classic / Colonist)
-                    </option>
-                  </select>
+                  <h3 className="font-display mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                    5–6 Player Rule
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="setting-56-paired"
+                      disabled={!you.isHost}
+                      onClick={() =>
+                        onUpdateSettings({ fiveSixRule: 'paired' })
+                      }
+                      className={`tile-btn flex h-24 flex-col gap-1.5 p-2 text-center ${
+                        room.settings.fiveSixRule === 'paired'
+                          ? 'tile-btn-active'
+                          : ''
+                      }`}
+                    >
+                      <IconUser size={24} />
+                      <span className="font-display text-xs font-extrabold leading-tight">
+                        Paired Players
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="setting-56-specialBuild"
+                      disabled={!you.isHost}
+                      onClick={() =>
+                        onUpdateSettings({ fiveSixRule: 'specialBuild' })
+                      }
+                      className={`tile-btn flex h-24 flex-col gap-1.5 p-2 text-center ${
+                        room.settings.fiveSixRule === 'specialBuild'
+                          ? 'tile-btn-active'
+                          : ''
+                      }`}
+                    >
+                      <IconFlag size={24} />
+                      <span className="font-display text-xs font-extrabold leading-tight">
+                        Special Build
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
 
+              {/* Advanced settings: Turn Timer stepper (Off, 15s, 30s, 60s, 120s) */}
               <div>
-                <label
-                  htmlFor="setting-turn-timer"
-                  className="mb-1 block text-xs font-bold uppercase text-slate-600"
-                >
-                  Turn Timer
-                </label>
-                <select
-                  id="setting-turn-timer"
-                  disabled={!you.isHost}
-                  value={
-                    room.settings.turnTimer === null
-                      ? 'off'
-                      : String(room.settings.turnTimer)
-                  }
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      turnTimer:
-                        e.target.value === 'off'
-                          ? null
-                          : (Number(e.target.value) as 60 | 90 | 120),
-                    })
-                  }
-                  className="w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 disabled:bg-slate-100"
-                >
-                  <option value="off">Off (casual friends)</option>
-                  <option value="60">60 seconds (30s quick phases)</option>
-                  <option value="90">90 seconds (30s quick phases)</option>
-                  <option value="120">120 seconds (30s quick phases)</option>
-                </select>
+                <h3 className="font-display mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                  Advanced Settings
+                </h3>
+                <div className="stone-panel p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-extrabold text-slate-900">
+                      Turn timer
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="turn-timer-prev"
+                        aria-label="Decrease turn timer"
+                        disabled={!you.isHost || timerIdx <= 0}
+                        onClick={() => stepTimer(-1)}
+                        className="tile-btn h-9 w-9"
+                      >
+                        <IconChevronLeft size={16} />
+                      </button>
+                      <span
+                        data-testid="turn-timer-value"
+                        className="font-display min-w-[48px] text-center text-base font-extrabold text-slate-900"
+                      >
+                        {formatTimerOption(room.settings.turnTimer)}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="turn-timer-next"
+                        aria-label="Increase turn timer"
+                        disabled={
+                          !you.isHost ||
+                          timerIdx >= TURN_TIMER_OPTIONS.length - 1
+                        }
+                        onClick={() => stepTimer(1)}
+                        className="tile-btn h-9 w-9"
+                      >
+                        <IconChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] font-semibold text-slate-700">
+                    Each player gets this long for their turn; other steps scale from it.
+                  </p>
+                </div>
               </div>
-
-              <div>
-                <label
-                  htmlFor="setting-setup-timer"
-                  className="mb-1 block text-xs font-bold uppercase text-slate-600"
-                >
-                  Setup Placement Timer
-                </label>
-                <select
-                  id="setting-setup-timer"
-                  disabled={!you.isHost}
-                  value={
-                    room.settings.setupTimer === null
-                      ? 'off'
-                      : String(room.settings.setupTimer)
-                  }
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      setupTimer:
-                        e.target.value === 'off' ? null : 90,
-                    })
-                  }
-                  className="w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 disabled:bg-slate-100"
-                >
-                  <option value="off">Off</option>
-                  <option value="90">90 seconds per piece</option>
-                </select>
-              </div>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5">
-                <span className="text-xs font-bold text-slate-700">
-                  Pause trade offers by default
-                </span>
-                <input
-                  type="checkbox"
-                  disabled={!you.isHost}
-                  checked={room.settings.pauseOffersDefault}
-                  onChange={(e) =>
-                    onUpdateSettings({ pauseOffersDefault: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-sky-600"
-                />
-              </label>
             </div>
 
+            {/* Ready + Start buttons */}
             {me && (
               <div className="mt-5 space-y-2.5">
                 <button
                   type="button"
                   data-testid="lobby-ready-btn"
                   onClick={onToggleReady}
-                  className={`w-full rounded-xl py-3 text-sm font-extrabold shadow ${
-                    me.ready
-                      ? 'border-2 border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                      : 'bg-sky-600 text-white hover:bg-sky-700'
+                  className={`tile-btn font-display h-11 w-full text-sm font-extrabold ${
+                    me.ready ? 'tile-btn-active' : ''
                   }`}
                 >
-                  {me.ready ? '✓ Ready (click to unready)' : 'I am Ready'}
+                  {me.ready ? '✓ Ready (Click to Unready)' : 'I am Ready'}
                 </button>
 
                 {you.isHost && (
@@ -490,12 +537,12 @@ export function LobbyScreen({
                       data-testid="lobby-start-btn"
                       disabled={!room.canStart || actionPending}
                       onClick={onStart}
-                      className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+                      className="tile-btn tile-btn-green font-display h-13 w-full text-base font-extrabold"
                     >
                       {actionPending ? 'Starting…' : 'Start Game'}
                     </button>
                     {!room.canStart && room.startDisabledReason && (
-                      <p className="mt-1.5 text-center text-xs font-bold text-amber-800">
+                      <p className="font-display mt-1.5 text-center text-xs font-extrabold text-[#92400E]">
                         {room.startDisabledReason}
                       </p>
                     )}
@@ -504,62 +551,27 @@ export function LobbyScreen({
               </div>
             )}
           </div>
+        </section>
 
-          {you.rejoinCode && (
-            <div className="rounded-2xl border-2 border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold uppercase text-slate-500">
-                    Your rejoin code
-                  </div>
-                  <div className="font-mono text-base font-extrabold tracking-widest text-slate-900">
-                    {you.rejoinCode}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyRejoin()}
-                  className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100"
-                >
-                  {copiedRejoin ? 'Copied!' : 'Copy'}
-                </button>
-              </div>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Save this code if you switch devices mid-game.
-              </p>
+        {/* RIGHT COLUMN: Room Chat */}
+        <section className="flex min-h-[300px] flex-col lg:col-span-4">
+          <div className="parchment-panel flex h-full min-h-[360px] flex-col overflow-hidden">
+            <div className="border-b border-[#C9BD9C] px-3 py-2">
+              <h2 className="font-display text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                Room Chat
+              </h2>
             </div>
-          )}
-
-          {!me && (
-            <form
-              onSubmit={handleRejoinSubmit}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <label
-                htmlFor="rejoin-code-input"
-                className="mb-1 block text-xs font-bold uppercase text-slate-500"
-              >
-                Reclaim seat from another device
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="rejoin-code-input"
-                  type="text"
-                  maxLength={10}
-                  value={rejoinInput}
-                  onChange={(e) => setRejoinInput(e.target.value.toUpperCase())}
-                  placeholder="Rejoin code"
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 font-mono text-sm font-bold"
-                />
-                <button
-                  type="submit"
-                  className="rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-slate-700"
-                >
-                  Rejoin
-                </button>
-              </div>
-            </form>
-          )}
+            <div className="min-h-0 flex-1">
+              <ChatBox
+                room={room}
+                isSpectator={!me}
+                colorBlind={colorBlind}
+                onSendChat={onSendChat}
+                collapsible={false}
+                defaultOpen
+              />
+            </div>
+          </div>
         </section>
       </main>
     </div>

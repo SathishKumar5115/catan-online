@@ -13,16 +13,16 @@ export function ResourceGlyphSvg({
     case 'lumber':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="12,3 5,13 9,13 4,19 20,19 15,13 19,13" fill="#FFFFFF" stroke="#14532D" strokeWidth="1.2" strokeLinejoin="round" />
+          <polygon points="12,3 5,13 9,13 4,19 20,19 15,13 19,13" fill="#FFFFFF" />
           <rect x="10.5" y="18.5" width="3" height="3.5" fill="#FFFFFF" />
         </svg>
       );
     case 'brick':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="13" width="8.5" height="5" rx="1" fill="#FFFFFF" stroke="#7C2D12" strokeWidth="1.2" />
-          <rect x="12.5" y="13" width="8.5" height="5" rx="1" fill="#FFFFFF" stroke="#7C2D12" strokeWidth="1.2" />
-          <rect x="7.5" y="7" width="9" height="5" rx="1" fill="#FFFFFF" stroke="#7C2D12" strokeWidth="1.2" />
+          <rect x="3" y="13" width="8.5" height="5" rx="1" fill="#FFFFFF" />
+          <rect x="12.5" y="13" width="8.5" height="5" rx="1" fill="#FFFFFF" />
+          <rect x="7.5" y="7" width="9" height="5" rx="1" fill="#FFFFFF" />
         </svg>
       );
     case 'wool':
@@ -39,24 +39,27 @@ export function ResourceGlyphSvg({
     case 'grain':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 4v16M12 7l-3.5-2.5M12 7l3.5-2.5M12 11l-4-2.5M12 11l4-2.5M12 15l-3.5-2M12 15l3.5-2" stroke="#713F12" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M12 4v16M12 7l-3.5-2.5M12 7l3.5-2.5M12 11l-4-2.5M12 11l4-2.5M12 15l-3.5-2M12 15l3.5-2" stroke="#713F12" strokeWidth="2.4" strokeLinecap="round" />
         </svg>
       );
     case 'ore':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="4,18 9,8 14,13 17,9 21,18" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.3" strokeLinejoin="round" />
+          <polygon points="4,18 9,8 14,13 17,9 21,18" fill="#FFFFFF" />
         </svg>
       );
   }
 }
 
+export type CardDisplaySize = 'tiny' | 'xs' | 'sm' | 'phone' | 'hand' | 'lg';
+
 interface ResourceCardProps {
   resource: Resource | 'dev-generic' | 'card-back' | 'any';
   manifest: ArtManifest | null;
   count?: number;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: CardDisplaySize;
   dimmed?: boolean;
+  alertBadge?: boolean;
   onClick?: () => void;
   disabled?: boolean;
   ariaLabel?: string;
@@ -64,19 +67,22 @@ interface ResourceCardProps {
   className?: string;
 }
 
-const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg', string> = {
-  xs: 'h-7 w-5 rounded',
-  sm: 'h-10 w-7 rounded-md',
-  md: 'h-14 w-10 rounded-lg',
-  lg: 'h-[70px] w-[50px] rounded-lg',
+const SIZE_CLASSES: Record<CardDisplaySize, string> = {
+  tiny: 'h-[22px] w-[16px] rounded-[3px]',
+  xs: 'h-[28px] w-[20px] rounded-[4px]',
+  sm: 'h-[42px] w-[30px] rounded-[5px]',
+  phone: 'h-[56px] w-[40px] rounded-[6px]',
+  hand: 'h-[68px] w-[48px] rounded-[6px]',
+  lg: 'h-[78px] w-[56px] rounded-[7px]',
 };
 
 export function ResourceCard({
   resource,
   manifest,
   count,
-  size = 'md',
+  size = 'hand',
   dimmed = false,
+  alertBadge = false,
   onClick,
   disabled = false,
   ariaLabel,
@@ -86,7 +92,11 @@ export function ResourceCard({
   const artUrl =
     resource === 'any'
       ? null
-      : getResourceCardUrl(manifest, resource, size === 'lg' ? '320' : '160');
+      : getResourceCardUrl(
+          manifest,
+          resource,
+          size === 'lg' || size === 'hand' ? '320' : '160',
+        );
 
   const label =
     resource === 'any'
@@ -106,12 +116,18 @@ export function ResourceCard({
           ? '#1E3A5F'
           : RESOURCE_META[resource].bg;
 
+  const showCornerBadge = count !== undefined && size !== 'tiny';
+
   const content = (
     <span
-      className={`relative inline-flex select-none items-center justify-center overflow-visible border-2 border-slate-900/80 shadow-sm transition-transform ${
+      className={`relative inline-flex select-none items-center justify-center overflow-hidden shadow-sm transition-transform ${
         SIZE_CLASSES[size]
-      } ${dimmed ? 'opacity-40 grayscale-[45%]' : ''} ${
-        onClick && !disabled ? 'cursor-pointer hover:-translate-y-0.5 active:translate-y-0' : ''
+      } ${artUrl ? '' : 'border border-slate-900/70'} ${
+        dimmed ? 'opacity-40 grayscale-[40%]' : ''
+      } ${
+        onClick && !disabled
+          ? 'cursor-pointer hover:-translate-y-0.5 active:translate-y-0'
+          : ''
       } ${className}`}
       style={{ backgroundColor: artUrl ? 'transparent' : fallbackBg }}
     >
@@ -119,26 +135,43 @@ export function ResourceCard({
         <img
           src={artUrl}
           alt={label}
-          className="h-full w-full rounded-[inherit] object-cover"
+          className="h-full w-full object-contain"
           draggable={false}
         />
       ) : resource === 'any' ? (
-        <span className="font-extrabold text-white text-sm">?</span>
+        <span className="font-display text-sm font-extrabold text-white">?</span>
       ) : resource === 'dev-generic' ? (
-        <span className="font-extrabold text-amber-200 text-xs">DEV</span>
+        <span className="font-display text-[10px] font-extrabold text-amber-200">
+          DEV
+        </span>
       ) : resource === 'card-back' ? (
-        <span className="h-3 w-3 rotate-45 rounded-[2px] border border-sky-200/80 bg-sky-300/30" />
+        <span className="h-2.5 w-2.5 rotate-45 rounded-[2px] border border-sky-200/80 bg-sky-300/30" />
       ) : (
         <ResourceGlyphSvg
           resource={resource}
-          size={size === 'xs' ? 12 : size === 'sm' ? 15 : size === 'md' ? 22 : 26}
+          size={
+            size === 'tiny'
+              ? 10
+              : size === 'xs'
+                ? 13
+                : size === 'sm'
+                  ? 17
+                  : size === 'phone'
+                    ? 21
+                    : 25
+          }
         />
       )}
 
-      {count !== undefined && (
+      {/* Colonist dark-blue quarter-rounded top-right count badge */}
+      {showCornerBadge && (
         <span
-          className="absolute -right-1.5 -top-1.5 flex min-w-5 items-center justify-center rounded-full border border-white bg-slate-900 px-1 text-[11px] font-extrabold leading-4 text-white shadow"
           aria-hidden="true"
+          className={`font-display absolute right-0 top-0 flex items-center justify-center rounded-bl-[8px] px-1 font-extrabold leading-none text-white shadow-sm ${
+            size === 'xs'
+              ? 'min-h-[14px] min-w-[14px] text-[9px]'
+              : 'min-h-[18px] min-w-[18px] text-[11px]'
+          } ${alertBadge ? 'bg-[#C62828]' : 'bg-[#1E3A8A]'}`}
         >
           {count}
         </span>
@@ -146,7 +179,7 @@ export function ResourceCard({
 
       {badgeText && (
         <span
-          className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-amber-400 px-1 text-[9px] font-extrabold leading-3.5 text-slate-950 shadow"
+          className="font-display absolute bottom-0 inset-x-0 bg-slate-900/85 text-center text-[9px] font-extrabold leading-3.5 text-amber-300"
           aria-hidden="true"
         >
           {badgeText}
@@ -162,7 +195,7 @@ export function ResourceCard({
         onClick={onClick}
         disabled={disabled}
         aria-label={ariaLabel ?? label}
-        className="inline-flex bg-transparent p-0 border-0 disabled:cursor-not-allowed"
+        className="inline-flex border-0 bg-transparent p-0 disabled:cursor-not-allowed"
       >
         {content}
       </button>

@@ -9,6 +9,7 @@ import {
 import type { ArtManifest } from '../lib/art.js';
 import { RESOURCE_META } from '../lib/theme.js';
 import { validateDiscardSelection } from '../lib/trade-logic.js';
+import { IconCheck } from './Icons.js';
 import { ResourceCard } from './ResourceIcon.js';
 
 interface DiscardSheetProps {
@@ -55,24 +56,24 @@ export function DiscardSheet({
       aria-label={`Discard ${mustDiscard} of ${handTotal} cards`}
     >
       <div
-        className={`w-full border-2 border-red-400 bg-white p-5 shadow-2xl ${
-          isPhone ? 'rounded-t-3xl' : 'max-w-md rounded-2xl'
+        className={`parchment-panel w-full p-5 shadow-2xl ${
+          isPhone ? 'rounded-t-2xl' : 'max-w-md'
         }`}
       >
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900">
+            <h2 className="font-display text-lg font-extrabold text-slate-900">
               Discard {mustDiscard} of {handTotal}
             </h2>
-            <p className="text-xs font-semibold text-slate-600">
-              A 7 was rolled. Pick exactly {mustDiscard} cards to return to the bank.
+            <p className="text-xs font-semibold text-slate-700">
+              A 7 was rolled. Return {mustDiscard} cards to the bank.
             </p>
           </div>
           <span
-            className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+            className={`font-display rounded-[5px] px-2.5 py-1 text-xs font-extrabold ${
               check.canConfirm
-                ? 'bg-emerald-100 text-emerald-800'
-                : 'bg-amber-100 text-amber-900'
+                ? 'bg-[#16A34A] text-white'
+                : 'bg-[#C62828] text-white'
             }`}
           >
             {check.selectedTotal}/{mustDiscard}
@@ -86,23 +87,19 @@ export function DiscardSheet({
             return (
               <div
                 key={res}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                className="stone-panel flex items-center justify-between px-3 py-1.5"
               >
                 <div className="flex items-center gap-2.5">
                   <ResourceCard
                     resource={res}
                     manifest={manifest}
+                    count={held}
                     size="sm"
                     dimmed={held === 0}
                   />
-                  <div>
-                    <div className="text-sm font-extrabold text-slate-900">
-                      {RESOURCE_META[res].label}
-                    </div>
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      You have {held}
-                    </div>
-                  </div>
+                  <span className="font-display text-sm font-extrabold text-slate-900">
+                    {RESOURCE_META[res].label}
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -112,13 +109,13 @@ export function DiscardSheet({
                     aria-label={`Remove ${res} from discard`}
                     disabled={picked <= 0 || disabled}
                     onClick={() => adjust(res, -1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-slate-300 bg-white text-lg font-extrabold text-slate-800 hover:bg-slate-100 disabled:opacity-35"
+                    className="tile-btn font-display h-10 w-10 text-lg font-extrabold"
                   >
                     −
                   </button>
                   <span
                     data-testid={`discard-count-${res}`}
-                    className="w-6 text-center font-mono text-base font-extrabold text-slate-900"
+                    className="font-display w-6 text-center text-base font-extrabold text-slate-900"
                   >
                     {picked}
                   </span>
@@ -132,7 +129,7 @@ export function DiscardSheet({
                       disabled
                     }
                     onClick={() => adjust(res, 1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-slate-300 bg-white text-lg font-extrabold text-slate-800 hover:bg-slate-100 disabled:opacity-35"
+                    className="tile-btn font-display h-10 w-10 text-lg font-extrabold"
                   >
                     +
                   </button>
@@ -147,11 +144,14 @@ export function DiscardSheet({
           data-testid="discard-confirm-btn"
           disabled={!check.canConfirm || disabled}
           onClick={() => onConfirm(selected)}
-          className="mt-4 w-full rounded-xl bg-red-600 py-3 text-sm font-extrabold text-white shadow hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+          className="tile-btn tile-btn-green font-display mt-4 flex h-12 w-full items-center justify-center gap-2 text-sm font-extrabold"
         >
-          {check.canConfirm
-            ? `Confirm Discard (${mustDiscard})`
-            : `Select ${check.remaining} more`}
+          <IconCheck size={18} />
+          <span>
+            {check.canConfirm
+              ? `Discard ${mustDiscard} Cards`
+              : `Select ${check.remaining} more`}
+          </span>
         </button>
       </div>
     </div>

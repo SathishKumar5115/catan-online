@@ -5,7 +5,7 @@ import {
   type ViewerIdentity,
 } from '@catan/shared';
 import { DiceChart } from './DiceChartModal.js';
-import { SeatMark } from './SeatMark.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 
 interface EndScreenProps {
   view: PlayerView | null;
@@ -45,21 +45,21 @@ export function EndScreen({
   return (
     <div
       data-testid="end-screen"
-      className="min-h-full overflow-y-auto bg-gradient-to-b from-[#2375ad] to-[#174d73] p-4 sm:p-6"
+      className="sea-surface min-h-full overflow-y-auto p-4 sm:p-6"
     >
-      <div className="mx-auto max-w-4xl space-y-5 rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-2xl sm:p-7">
+      <div className="parchment-panel mx-auto max-w-4xl space-y-5 p-5 shadow-2xl sm:p-7">
         {/* Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#C9BD9C] pb-4">
           <div className="flex items-center gap-3">
             {winnerMember && (
-              <SeatMark
+              <PlayerAvatar
                 color={winnerMember.color}
                 colorBlind={colorBlind}
-                size={44}
+                size={52}
               />
             )}
             <div>
-              <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
+              <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
                 {endedByHost
                   ? 'Game ended by the host'
                   : winnerMember
@@ -67,7 +67,7 @@ export function EndScreen({
                     : 'Game Over'}
               </h1>
               {view && (
-                <p className="text-xs font-semibold text-slate-500">
+                <p className="font-display text-xs font-bold text-slate-600">
                   {view.turnNumber} turns ·{' '}
                   {view.config.layout === 'ext56' ? '5–6 board' : 'Base board'}
                 </p>
@@ -82,7 +82,7 @@ export function EndScreen({
                 data-testid="end-rematch-btn"
                 disabled={actionPending}
                 onClick={onRematch}
-                className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
+                className="tile-btn tile-btn-green font-display h-11 px-5 text-sm font-extrabold"
               >
                 {actionPending ? 'Starting…' : 'Rematch'}
               </button>
@@ -91,23 +91,23 @@ export function EndScreen({
               type="button"
               data-testid="end-leave-btn"
               onClick={onLeave}
-              className="rounded-xl border-2 border-slate-300 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-700 hover:bg-slate-50"
+              className="tile-btn font-display h-11 px-4 text-sm font-extrabold"
             >
               Leave
             </button>
           </div>
         </div>
 
-        {/* Points breakdown per player with revealed VP cards */}
+        {/* Standings by source with revealed VP cards */}
         {view && (
           <section>
-            <h2 className="mb-2 text-sm font-extrabold uppercase tracking-wide text-slate-600">
+            <h2 className="font-display mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-700">
               Final Standings &amp; Points by Source
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-[11px] font-extrabold uppercase text-slate-500">
+                  <tr className="font-display border-b border-[#C9BD9C] text-[11px] font-extrabold uppercase text-slate-600">
                     <th className="py-2 pr-3">Player</th>
                     <th className="py-2 px-2 text-right">Total VP</th>
                     <th className="py-2 px-2 text-right">Settlements</th>
@@ -130,35 +130,37 @@ export function EndScreen({
                     return (
                       <tr
                         key={m.memberId}
-                        className={`border-b border-slate-100 font-bold ${
+                        className={`border-b border-[#D5CAAE] font-bold ${
                           view.winner === seat && !endedByHost
-                            ? 'bg-amber-50'
+                            ? 'bg-[#FFD54A]/25'
                             : ''
                         }`}
                       >
                         <td className="py-2.5 pr-3">
                           <span className="inline-flex items-center gap-2">
-                            <SeatMark
+                            <PlayerAvatar
                               color={m.color}
                               colorBlind={colorBlind}
-                              size={20}
+                              size={24}
                             />
-                            <span className="text-slate-900">{m.name}</span>
+                            <span className="font-display font-extrabold text-slate-900">
+                              {m.name}
+                            </span>
                           </span>
                         </td>
-                        <td className="py-2.5 px-2 text-right font-mono text-base font-extrabold text-slate-900">
+                        <td className="font-display py-2.5 px-2 text-right text-base font-extrabold text-slate-900">
                           {total}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-slate-700">
+                        <td className="font-display py-2.5 px-2 text-right text-slate-800">
                           {settlements}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-slate-700">
+                        <td className="font-display py-2.5 px-2 text-right text-slate-800">
                           {cities * 2} ({cities})
                         </td>
-                        <td className="py-2.5 px-2 text-right text-purple-700">
+                        <td className="font-display py-2.5 px-2 text-right text-[#6D28D9]">
                           {vpCards}
                         </td>
-                        <td className="py-2.5 px-2 text-right text-amber-700">
+                        <td className="font-display py-2.5 px-2 text-right text-[#92400E]">
                           {lr + la > 0
                             ? [
                                 lr > 0 ? 'Road +2' : null,
@@ -179,17 +181,17 @@ export function EndScreen({
 
         {/* Dice chart + Final stats */}
         {view && (
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <h2 className="mb-2 text-sm font-extrabold uppercase tracking-wide text-slate-600">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="stone-panel p-4">
+              <h2 className="font-display mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-700">
                 Dice Distribution
               </h2>
               <DiceChart histogram={view.diceHistogram} />
             </section>
 
             {view.finalStats && (
-              <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <h2 className="mb-2 text-sm font-extrabold uppercase tracking-wide text-slate-600">
+              <section className="stone-panel p-4">
+                <h2 className="font-display mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-700">
                   Resources Gained &amp; Lost
                 </h2>
                 <div className="space-y-2 text-xs">
@@ -210,20 +212,21 @@ export function EndScreen({
                     return (
                       <div
                         key={m.memberId}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 font-semibold"
+                        className="parchment-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-semibold"
                       >
-                        <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-900">
-                          <SeatMark
+                        <span className="font-display inline-flex items-center gap-1.5 font-extrabold text-slate-900">
+                          <PlayerAvatar
                             color={m.color}
                             colorBlind={colorBlind}
-                            size={16}
+                            size={20}
                           />
                           {m.name}
                         </span>
-                        <span className="text-emerald-700">
-                          +{gained} gained (prod {totalResources(st.gainedBySource.production)})
+                        <span className="font-display font-extrabold text-[#15803D]">
+                          +{gained} gained (prod{' '}
+                          {totalResources(st.gainedBySource.production)})
                         </span>
-                        <span className="text-red-700">
+                        <span className="font-display font-extrabold text-[#C62828]">
                           −{lost} lost
                         </span>
                       </div>

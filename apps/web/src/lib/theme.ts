@@ -14,11 +14,21 @@ export type ShapeMark =
   | 'star'
   | 'hexagon';
 
+export interface SeatToneSet {
+  readonly base: string;
+  readonly dark: string;
+  readonly light: string;
+}
+
 export interface SeatStyle {
   readonly color: SeatColor;
   readonly label: string;
   readonly fill: string;
+  readonly dark: string;
+  readonly light: string;
   readonly colorBlindFill: string;
+  readonly colorBlindDark: string;
+  readonly colorBlindLight: string;
   readonly textOnFill: string;
   readonly mark: ShapeMark;
 }
@@ -27,48 +37,72 @@ export const SEAT_STYLES: Readonly<Record<SeatColor, SeatStyle>> = {
   red: {
     color: 'red',
     label: 'Red',
-    fill: '#E53935',
+    fill: '#D92B2B',
+    dark: '#9C1F1F',
+    light: '#F05B5B',
     colorBlindFill: '#D55E00',
+    colorBlindDark: '#994300',
+    colorBlindLight: '#EE822B',
     textOnFill: '#FFFFFF',
     mark: 'circle',
   },
   blue: {
     color: 'blue',
     label: 'Blue',
-    fill: '#1E63D6',
+    fill: '#2B6FE0',
+    dark: '#1E4FA1',
+    light: '#5B93EE',
     colorBlindFill: '#0072B2',
+    colorBlindDark: '#005180',
+    colorBlindLight: '#2A95D1',
     textOnFill: '#FFFFFF',
     mark: 'square',
   },
   orange: {
     color: 'orange',
     label: 'Orange',
-    fill: '#F28C28',
+    fill: '#F28A1E',
+    dark: '#AE6315',
+    light: '#FFA94D',
     colorBlindFill: '#E69F00',
+    colorBlindDark: '#A67200',
+    colorBlindLight: '#FFBA26',
     textOnFill: '#1E293B',
     mark: 'triangle',
   },
   white: {
     color: 'white',
     label: 'White',
-    fill: '#F5F5F5',
-    colorBlindFill: '#F5F5F5',
+    fill: '#F2F2F2',
+    dark: '#B8B8B8',
+    light: '#FFFFFF',
+    colorBlindFill: '#F2F2F2',
+    colorBlindDark: '#B8B8B8',
+    colorBlindLight: '#FFFFFF',
     textOnFill: '#1E293B',
     mark: 'diamond',
   },
   green: {
     color: 'green',
     label: 'Green',
-    fill: '#2E9E4F',
+    fill: '#2DAA4A',
+    dark: '#207A35',
+    light: '#56CC72',
     colorBlindFill: '#009E73',
+    colorBlindDark: '#007152',
+    colorBlindLight: '#2AC298',
     textOnFill: '#FFFFFF',
     mark: 'star',
   },
   brown: {
     color: 'brown',
     label: 'Brown',
-    fill: '#8D5A3B',
+    fill: '#8B5A2B',
+    dark: '#64401E',
+    light: '#B37D49',
     colorBlindFill: '#CC79A7',
+    colorBlindDark: '#935678',
+    colorBlindLight: '#E09AC0',
     textOnFill: '#FFFFFF',
     mark: 'hexagon',
   },
@@ -77,6 +111,16 @@ export const SEAT_STYLES: Readonly<Record<SeatColor, SeatStyle>> = {
 export function getSeatHex(color: SeatColor, colorBlind: boolean): string {
   const s = SEAT_STYLES[color];
   return colorBlind ? s.colorBlindFill : s.fill;
+}
+
+export function getSeatTones(
+  color: SeatColor,
+  colorBlind: boolean,
+): SeatToneSet {
+  const s = SEAT_STYLES[color];
+  return colorBlind
+    ? { base: s.colorBlindFill, dark: s.colorBlindDark, light: s.colorBlindLight }
+    : { base: s.fill, dark: s.dark, light: s.light };
 }
 
 export const TERRAIN_COLORS: Readonly<Record<Terrain, string>> = {

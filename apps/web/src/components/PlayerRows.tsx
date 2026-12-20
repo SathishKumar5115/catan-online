@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type {
   PlayerView,
   PublicRoomInfo,
@@ -6,8 +5,18 @@ import type {
   RoomDeadlineInfo,
   ViewerIdentity,
 } from '@catan/shared';
-import { CountdownRing } from './CountdownRing.js';
-import { SeatMark } from './SeatMark.js';
+import type { ArtManifest } from '../lib/art.js';
+import { getSeatTones } from '../lib/theme.js';
+import {
+  IconBot,
+  IconFlag,
+  IconKnight,
+  IconLongestRoad,
+  IconPause,
+  IconWifiOff,
+} from './Icons.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { ResourceCard } from './ResourceIcon.js';
 
 interface PlayerRowsProps {
   view: PlayerView;
@@ -15,6 +24,7 @@ interface PlayerRowsProps {
   you: ViewerIdentity;
   deadline: RoomDeadlineInfo | null;
   clockOffsetMs: number;
+  manifest: ArtManifest | null;
   colorBlind: boolean;
   onTogglePauseOffers: (paused: boolean) => void;
   onToggleAutopilot: (seat: number, enabled: boolean) => void;
@@ -26,7 +36,9 @@ export function PlayerRowCard({
   you,
   deadline,
   clockOffsetMs,
+  manifest,
   colorBlind,
+  isSelfPanel = false,
   onTogglePauseOffers,
   onToggleAutopilot,
 }: {
@@ -35,7 +47,9 @@ export function PlayerRowCard({
   you: ViewerIdentity;
   deadline: RoomDeadlineInfo | null;
   clockOffsetMs: number;
+  manifest: ArtManifest | null;
   colorBlind: boolean;
+  isSelfPanel?: boolean;
   onTogglePauseOffers: (paused: boolean) => void;
   onToggleAutopilot: (seat: number, enabled: boolean) => void;
 }) {
@@ -59,156 +73,185 @@ export function PlayerRowCard({
 
   const pointsDisplay =
     isMe && view.self ? view.self.totalPoints : p.publicPoints;
+  const avatarSize = isSelfPanel ? 58 : 40;
 
   return (
     <div
       data-testid={`player-row-${seat}`}
-      className={`rounded-xl border-2 px-2.5 py-2 text-xs transition-colors ${
-        isActive
-          ? 'border-amber-400 bg-amber-50/90 shadow-sm'
-          : isMe
-            ? 'border-sky-300 bg-sky-50/60'
-            : 'border-slate-200 bg-white'
+      className={`${isSelfPanel ? 'parchment-panel p-2.5' : 'stone-panel px-2.5 py-2'} relative transition-all ${
+        isActive ? 'ring-2 ring-[#FFD54A]' : ''
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <SeatMark color={member.color} colorBlind={colorBlind} size={24} />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="truncate font-extrabold text-slate-900">
-                {member.name}
+      <div className="flex items-center gap-2.5">
+        {/* Left: Avatar + VP ribbon underneath */}
+        <div className="flex shrink-0 flex-col items-center">
+          <PlayerAvatar
+            color={member.color}
+            colorBlind={colorBlind}
+            size={avatarSize}
+            deadlineAt={seatDeadline?.deadlineAt ?? null}
+            clockOffsetMs={clockOffsetMs}
+            paused={deadline?.paused}
+            remainingMsWhenPaused={seatDeadline?.remainingMs}
+          />
+          <span
+            title="Victory Points"
+            className="font-display -mt-2 z-10 rounded-[4px] border border-[#B5A681] bg-[#F6F1E4] px-2 py-0.5 text-[11px] font-extrabold leading-none text-slate-900 shadow-sm"
+          >
+            {pointsDisplay} VP
+          </span>
+        </div>
+
+        {/* Middle: Name + Card-back counts + Solid Knight & Road counters */}
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex items-center gap-1.5">
+            <span
+              className={`font-display truncate font-extrabold text-slate-900 ${
+                isSelfPanel ? 'text-[15px]' : 'text-[13px]'
+              }`}
+            >
+              {member.name}
+            </span>
+            {isP1 && (
+              <span className="font-display rounded bg-[#1561A8] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                P1
               </span>
-              {isMe && (
-                <span className="text-[10px] font-bold text-sky-700">(You)</span>
-              )}
-              {isP1 && (
-                <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                  P1
-                </span>
-              )}
-              {isP2 && (
-                <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                  P2
-                </span>
-              )}
-              {p.specialBuildFlag && (
-                <span
-                  data-testid={`special-build-flag-${seat}`}
-                  className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white"
-                >
-                  ⚑ Build
-                </span>
-              )}
+            )}
+            {isP2 && (
+              <span className="font-display rounded bg-[#4338CA] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                P2
+              </span>
+            )}
+            {p.specialBuildFlag && (
+              <span
+                data-testid={`special-build-flag-${seat}`}
+                title="Special Build flagged"
+                className="inline-flex items-center gap-0.5 rounded bg-[#C62828] px-1.5 py-0.5 text-[9px] font-extrabold text-white"
+              >
+                <IconFlag size={10} />
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {/* Resource card-back art + count badge */}
+            <div title={`${p.resourceCount} resource cards`}>
+              <ResourceCard
+                resource="card-back"
+                manifest={manifest}
+                count={p.resourceCount}
+                alertBadge={p.resourceCount >= 8}
+                size="xs"
+              />
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold">
-              {hasLongestRoad && (
-                <span className="rounded bg-amber-200 px-1.5 py-0.5 text-amber-950">
-                  Longest Road
-                </span>
-              )}
-              {hasLargestArmy && (
-                <span className="rounded bg-purple-200 px-1.5 py-0.5 text-purple-950">
-                  Largest Army
-                </span>
-              )}
-              {!member.connected && (
-                <span className="rounded bg-orange-100 px-1.5 py-0.5 text-orange-800">
-                  Reconnecting
-                </span>
-              )}
-              {member.autopilot && (
-                <span className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-700">
-                  Autopilot
-                </span>
-              )}
-              {member.pauseOffers && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
-                  Offers paused
-                </span>
-              )}
+            {/* Dev card art + count badge */}
+            <div title={`${p.devCardCount} development cards`}>
+              <ResourceCard
+                resource="dev-generic"
+                manifest={manifest}
+                count={p.devCardCount}
+                size="xs"
+              />
+            </div>
+
+            {/* Solid Knight icon + count under it (gold glow if Largest Army) */}
+            <div
+              title={
+                hasLargestArmy
+                  ? `Largest Army (${p.knightsPlayed} knights)`
+                  : `${p.knightsPlayed} knights played`
+              }
+              className={`flex flex-col items-center rounded px-1 py-0.5 ${
+                hasLargestArmy
+                  ? 'bg-[#FFD54A]/45 text-[#92400E] ring-1 ring-[#D97706]'
+                  : 'text-slate-800'
+              }`}
+            >
+              <IconKnight size={16} />
+              <span className="font-display text-[11px] font-extrabold leading-none">
+                {p.knightsPlayed}
+              </span>
+            </div>
+
+            {/* Solid Road icon + longest road length under it (gold glow if Longest Road) */}
+            <div
+              title={
+                hasLongestRoad
+                  ? `Longest Road (${p.longestRoadLength})`
+                  : `Road length: ${p.longestRoadLength}`
+              }
+              className={`flex flex-col items-center rounded px-1 py-0.5 ${
+                hasLongestRoad
+                  ? 'bg-[#FFD54A]/45 text-[#92400E] ring-1 ring-[#D97706]'
+                  : 'text-slate-800'
+              }`}
+            >
+              <IconLongestRoad size={16} />
+              <span className="font-display text-[11px] font-extrabold leading-none">
+                {p.longestRoadLength}
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {seatDeadline && (
-            <CountdownRing
-              deadlineAt={seatDeadline.deadlineAt}
-              clockOffsetMs={clockOffsetMs}
-              paused={deadline?.paused}
-              remainingMsWhenPaused={seatDeadline.remainingMs}
-              compact
-            />
-          )}
-          <span
-            title="Victory Points"
-            className="flex h-7 min-w-7 items-center justify-center rounded-lg bg-slate-900 px-1.5 font-mono text-xs font-extrabold text-amber-300"
-          >
-            {pointsDisplay}
-          </span>
-        </div>
-      </div>
-
-      {/* Stat counters */}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1.5 text-[11px] font-bold text-slate-600">
-        <div className="flex items-center gap-2.5">
-          <span title="Resource cards" className="inline-flex items-center gap-1">
-            <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true">
-              <rect x="1" y="1" width="10" height="12" rx="2" fill="#FEF3C7" stroke="#475569" strokeWidth="1.4" />
-            </svg>
+        {/* Right edge: status icons + self Pause-offers toggle / host Autopilot toggle */}
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {!member.connected && (
             <span
-              className={
-                p.resourceCount >= 8 ? 'font-extrabold text-red-600' : 'text-slate-900'
-              }
+              title="Reconnecting"
+              className="rounded bg-[#EA580C] p-1 text-white"
             >
-              {p.resourceCount}
+              <IconWifiOff size={13} />
             </span>
-          </span>
-          <span title="Development cards" className="inline-flex items-center gap-1">
-            <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true">
-              <rect x="1" y="1" width="10" height="12" rx="2" fill="#EDE9FE" stroke="#6D28D9" strokeWidth="1.4" />
-              <circle cx="6" cy="7" r="2" fill="#6D28D9" />
-            </svg>
-            <span className="text-slate-900">{p.devCardCount}</span>
-          </span>
-          <span title="Knights played" className="inline-flex items-center gap-1">
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2 10L9 3M7 2l3 3M2 8l2 2" stroke="#334155" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-            <span className="text-slate-900">{p.knightsPlayed}</span>
-          </span>
-          <span title="Longest road length" className="inline-flex items-center gap-1">
-            <svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
-              <path d="M1 7L5 3L9 7L13 3" fill="none" stroke="#92400E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className="text-slate-900">{p.longestRoadLength}</span>
-          </span>
-        </div>
+          )}
+          {member.autopilot && (
+            <span
+              title="Autopilot enabled"
+              className="rounded bg-slate-700 p-1 text-white"
+            >
+              <IconBot size={13} />
+            </span>
+          )}
+          {!isMe && member.pauseOffers && (
+            <span
+              title="Offers paused"
+              className="rounded bg-slate-600/80 p-1 text-white"
+            >
+              <IconPause size={12} />
+            </span>
+          )}
 
-        <div className="flex items-center gap-1.5">
           {isMe && (
             <button
               type="button"
               data-testid="pause-offers-toggle"
-              onClick={() => onTogglePauseOffers(!member.pauseOffers)}
-              className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+              title={
                 member.pauseOffers
-                  ? 'bg-amber-200 text-amber-950'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'Trade offers paused (click to resume)'
+                  : 'Pause trade offers to me'
+              }
+              onClick={() => onTogglePauseOffers(!member.pauseOffers)}
+              className={`font-display inline-flex items-center gap-1 rounded-[5px] border px-1.5 py-1 text-[10px] font-extrabold ${
+                member.pauseOffers
+                  ? 'border-[#D97706] bg-[#FFD54A] text-slate-950'
+                  : 'border-[#C9BD9C] bg-black/5 text-slate-700 hover:bg-black/10'
               }`}
             >
-              {member.pauseOffers ? 'Offers paused' : 'Pause offers'}
+              <IconPause size={11} />
+              <span>{member.pauseOffers ? 'Paused' : 'Pause'}</span>
             </button>
           )}
+
           {you.isHost && !member.connected && !isMe && (
             <button
               type="button"
               onClick={() => onToggleAutopilot(seat, !member.autopilot)}
-              className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-extrabold text-white hover:bg-slate-700"
+              title={member.autopilot ? 'Disable autopilot' : 'Switch seat to autopilot'}
+              className="font-display inline-flex items-center gap-1 rounded-[5px] bg-slate-800 px-1.5 py-1 text-[10px] font-extrabold text-white hover:bg-slate-700"
             >
-              {member.autopilot ? 'Stop auto' : 'Autopilot'}
+              <IconBot size={11} />
+              <span>{member.autopilot ? 'Stop' : 'Auto'}</span>
             </button>
           )}
         </div>
@@ -217,12 +260,16 @@ export function PlayerRowCard({
   );
 }
 
+/**
+ * Renders opponents on stone panels and puts your own taller parchment panel at the bottom.
+ */
 export function PlayerRows({
   view,
   room,
   you,
   deadline,
   clockOffsetMs,
+  manifest,
   colorBlind,
   onTogglePauseOffers,
   onToggleAutopilot,
@@ -231,9 +278,12 @@ export function PlayerRows({
     .filter((m) => m.seat !== null)
     .sort((a, b) => a.seat! - b.seat!);
 
+  const others = seated.filter((m) => m.seat !== you.seat);
+  const selfMember = seated.find((m) => m.seat === you.seat) ?? null;
+
   return (
     <div className="space-y-1.5">
-      {seated.map((m) => (
+      {others.map((m) => (
         <PlayerRowCard
           key={m.memberId}
           member={m}
@@ -241,117 +291,129 @@ export function PlayerRows({
           you={you}
           deadline={deadline}
           clockOffsetMs={clockOffsetMs}
+          manifest={manifest}
           colorBlind={colorBlind}
           onTogglePauseOffers={onTogglePauseOffers}
           onToggleAutopilot={onToggleAutopilot}
         />
       ))}
+      {selfMember && (
+        <PlayerRowCard
+          key={selfMember.memberId}
+          member={selfMember}
+          view={view}
+          you={you}
+          deadline={deadline}
+          clockOffsetMs={clockOffsetMs}
+          manifest={manifest}
+          colorBlind={colorBlind}
+          isSelfPanel
+          onTogglePauseOffers={onTogglePauseOffers}
+          onToggleAutopilot={onToggleAutopilot}
+        />
+      )}
     </div>
   );
 }
 
-/** Compact top strip of player chips for phones; tapping a chip inspects their full row. */
+/**
+ * Colonist-style phone player strip: coloured tab on top with VP circle & name,
+ * and card-back count, dev card count, solid knights & road length underneath.
+ */
 export function PhonePlayerStrip({
   view,
   room,
   you,
-  deadline,
-  clockOffsetMs,
+  manifest,
   colorBlind,
-  onTogglePauseOffers,
-  onToggleAutopilot,
-}: PlayerRowsProps) {
-  const [inspectedSeat, setInspectedSeat] = useState<number | null>(null);
+}: {
+  view: PlayerView;
+  room: PublicRoomInfo;
+  you: ViewerIdentity;
+  manifest: ArtManifest | null;
+  colorBlind: boolean;
+}) {
   const seated = room.members
     .filter((m) => m.seat !== null)
     .sort((a, b) => a.seat! - b.seat!);
 
-  const inspectedMember =
-    inspectedSeat !== null
-      ? seated.find((m) => m.seat === inspectedSeat) ?? null
-      : null;
-
   return (
-    <div className="relative">
-      <div className="flex gap-1.5 overflow-x-auto bg-white px-2 py-1.5 shadow-sm">
-        {seated.map((m) => {
-          const seat = m.seat!;
-          const p = view.players.find((pl) => pl.seat === seat);
-          if (!p) return null;
-          const isMe = you.seat === seat;
-          const isActive = view.activeSeat === seat;
-          const pts = isMe && view.self ? view.self.totalPoints : p.publicPoints;
-          const isP2 = view.player2Seat === seat;
+    <div className="flex gap-1.5 overflow-x-auto px-1.5 py-1">
+      {seated.map((m) => {
+        const seat = m.seat!;
+        const p = view.players.find((pl) => pl.seat === seat);
+        if (!p) return null;
+        const isMe = you.seat === seat;
+        const isActive = view.activeSeat === seat;
+        const pts = isMe && view.self ? view.self.totalPoints : p.publicPoints;
+        const tones = getSeatTones(m.color, colorBlind);
+        const textLight = m.color !== 'white' && m.color !== 'orange';
+        const hasLongestRoad = view.longestRoad.holder === seat;
+        const hasLargestArmy = view.largestArmy.holder === seat;
 
-          return (
-            <button
-              key={m.memberId}
-              type="button"
-              onClick={() =>
-                setInspectedSeat((cur) => (cur === seat ? null : seat))
-              }
-              aria-label={`Inspect ${m.name}: ${pts} points, ${p.resourceCount} cards`}
-              className={`flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-2 py-1 text-xs font-extrabold ${
-                isActive
-                  ? 'border-amber-400 bg-amber-50'
-                  : 'border-slate-200 bg-slate-50'
-              }`}
+        return (
+          <div
+            key={m.memberId}
+            data-testid={`player-row-${seat}`}
+            className={`w-[116px] shrink-0 overflow-hidden rounded-[6px] border border-[#B1AA98] shadow ${
+              isActive ? 'ring-2 ring-[#FFD54A]' : ''
+            }`}
+          >
+            {/* Coloured top tab with VP circle + name */}
+            <div
+              className="flex items-center gap-1.5 px-1.5 py-1"
+              style={{
+                backgroundColor: tones.base,
+                color: textLight ? '#FFFFFF' : '#1E293B',
+              }}
             >
-              <SeatMark color={m.color} colorBlind={colorBlind} size={20} />
-              <span className="max-w-14 truncate text-slate-900">{m.name}</span>
-              <span className="rounded bg-slate-900 px-1 font-mono text-[11px] text-amber-300">
+              <span className="font-display flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F6F1E4] text-[11px] font-extrabold text-slate-900 shadow-xs">
                 {pts}
               </span>
+              <span className="font-display truncate text-xs font-extrabold">
+                {m.name}
+              </span>
+            </div>
+
+            {/* Bottom counters row on parchment/stone */}
+            <div
+              className={`flex items-center justify-between px-1.5 py-1 ${
+                isMe ? 'bg-[#F3EDE0]' : 'bg-[#D6D0C2]'
+              }`}
+            >
+              <ResourceCard
+                resource="card-back"
+                manifest={manifest}
+                count={p.resourceCount}
+                alertBadge={p.resourceCount >= 8}
+                size="xs"
+              />
+              <ResourceCard
+                resource="dev-generic"
+                manifest={manifest}
+                count={p.devCardCount}
+                size="xs"
+              />
               <span
-                className={`inline-flex items-center gap-0.5 text-[11px] ${
-                  p.resourceCount >= 8 ? 'text-red-600' : 'text-slate-600'
+                className={`font-display inline-flex flex-col items-center text-[10px] font-extrabold ${
+                  hasLargestArmy ? 'text-[#B45309]' : 'text-slate-800'
                 }`}
               >
-                <svg width="10" height="12" viewBox="0 0 12 14" aria-hidden="true">
-                  <rect x="1" y="1" width="10" height="12" rx="2" fill="#FEF3C7" stroke="#475569" strokeWidth="1.5" />
-                </svg>
-                {p.resourceCount}
+                <IconKnight size={12} />
+                {p.knightsPlayed}
               </span>
-              {isP2 && (
-                <span className="rounded bg-indigo-600 px-1 text-[9px] text-white">
-                  P2
-                </span>
-              )}
-              {p.specialBuildFlag && (
-                <span className="text-rose-600" aria-label="Special build flagged">
-                  ⚑
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {inspectedMember && (
-        <div className="absolute left-2 right-2 top-full z-30 mt-1 shadow-2xl">
-          <div className="rounded-2xl border-2 border-slate-300 bg-white p-2">
-            <div className="mb-1 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setInspectedSeat(null)}
-                className="rounded px-2 py-0.5 text-xs font-bold text-slate-500 hover:bg-slate-100"
+              <span
+                className={`font-display inline-flex flex-col items-center text-[10px] font-extrabold ${
+                  hasLongestRoad ? 'text-[#B45309]' : 'text-slate-800'
+                }`}
               >
-                Close ×
-              </button>
+                <IconLongestRoad size={12} />
+                {p.longestRoadLength}
+              </span>
             </div>
-            <PlayerRowCard
-              member={inspectedMember}
-              view={view}
-              you={you}
-              deadline={deadline}
-              clockOffsetMs={clockOffsetMs}
-              colorBlind={colorBlind}
-              onTogglePauseOffers={onTogglePauseOffers}
-              onToggleAutopilot={onToggleAutopilot}
-            />
           </div>
-        </div>
-      )}
+        );
+      })}
     </div>
   );
 }

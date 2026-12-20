@@ -15,8 +15,17 @@ import {
   findMatchingBankTrade,
   validatePlayerTradeSelection,
 } from '../lib/trade-logic.js';
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconBank,
+  IconCheck,
+  IconCross,
+  IconTrade,
+} from './Icons.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 import { ResourceCard } from './ResourceIcon.js';
-import { SeatMark } from './SeatMark.js';
+import { TileButton } from './TileButton.js';
 
 export interface TradeComposerInitial {
   readonly mode: 'offer' | 'counter';
@@ -51,6 +60,10 @@ interface TradeComposerProps {
   onClose: () => void;
 }
 
+/**
+ * Colonist-style trade composer anchored over the bottom-left hand area
+ * (or bottom sheet over the hand on phones) — never covering the board centre.
+ */
 export function TradeComposer({
   view,
   legal,
@@ -82,7 +95,6 @@ export function TradeComposer({
   const [selectedTargets, setSelectedTargets] = useState<number[] | null>(null);
   const [showRatesTooltip, setShowRatesTooltip] = useState(false);
 
-  // Sync if hand-click outside composer adds a resource to Give
   useEffect(() => {
     if (!externalGiveBump) return;
     const res = externalGiveBump.resource;
@@ -123,24 +135,19 @@ export function TradeComposer({
       return { ...prev, [res]: prev[res] + 1 };
     });
   };
-
   const removeGive = (res: Resource) => {
     setGive((prev) => ({ ...prev, [res]: Math.max(0, prev[res] - 1) }));
   };
-
   const addAsk = (res: Resource) => {
     setAsk((prev) => ({ ...prev, [res]: prev[res] + 1 }));
   };
-
   const removeAsk = (res: Resource) => {
     setAsk((prev) => ({ ...prev, [res]: Math.max(0, prev[res] - 1) }));
   };
 
   const toggleTargetSeat = (targetSeat: number) => {
     setSelectedTargets((prev) => {
-      if (prev === null) {
-        return [targetSeat];
-      }
+      if (prev === null) return [targetSeat];
       if (prev.includes(targetSeat)) {
         const next = prev.filter((s) => s !== targetSeat);
         return next.length === 0 ? null : next;
@@ -159,62 +166,24 @@ export function TradeComposer({
     setAskWildcard(0);
   };
 
-  const hasAnyBankTrade = Boolean(
-    legal?.actions.some((a) => a.type === 'BANK_TRADE'),
-  );
-
   return (
     <div
       data-testid="trade-composer"
-      className={`fixed inset-x-0 z-40 flex justify-center px-3 ${
+      className={
         isPhone
-          ? 'bottom-0 bg-slate-950/45 pt-16'
-          : 'bottom-24 pointer-events-none'
-      }`}
+          ? 'fixed inset-x-0 bottom-0 z-40 px-2 pb-2'
+          : 'pointer-events-auto absolute bottom-2 left-2 z-30 w-[446px] max-w-[calc(100%-1rem)]'
+      }
       role="dialog"
       aria-modal={isPhone}
       aria-label={
         initial.mode === 'counter' ? 'Counter trade offer' : 'Trade composer'
       }
     >
-      <div
-        className={`pointer-events-auto w-full border-2 border-sky-400 bg-white p-4 shadow-2xl ${
-          isPhone ? 'rounded-t-3xl max-h-[82vh] overflow-y-auto' : 'max-w-lg rounded-2xl'
-        }`}
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-extrabold text-slate-900">
-            {initial.mode === 'counter' ? 'Counter Offer' : 'Trade'}
-          </h2>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setGive(emptyResources());
-                setAsk(emptyResources());
-                setAskWildcard(0);
-              }}
-              className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-200"
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close trade composer"
-              className="rounded-lg px-2 py-0.5 text-lg font-bold text-slate-500 hover:bg-slate-100"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-
-        {/* Top row: Pick resources to ask for (Receive) */}
-        <div className="mb-3">
-          <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-emerald-700">
-            ↓ Tap to Receive (Ask for)
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="parchment-panel p-3 text-slate-900 shadow-2xl">
+        {/* Top strip: 5 resources + Any to ask for + Bank hover rate info + close */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             {RESOURCES.map((res) => (
               <ResourceCard
                 key={`ask-pick-${res}`}
@@ -226,7 +195,6 @@ export function TradeComposer({
                 }
                 ariaLabel={`Ask for 1 ${res}`}
                 onClick={() => addAsk(res)}
-                className="ring-1 ring-emerald-400/60"
               />
             ))}
             {initial.mode === 'offer' && (
@@ -239,87 +207,182 @@ export function TradeComposer({
               />
             )}
           </div>
+
+          <div className="flex items-center gap-1">
+            {initial.mode === 'offer' && (
+              <div
+                className="relative"
+                onMouseEnter={() => setShowRatesTooltip(true)}
+                onMouseLeave={() => setShowRatesTooltip(false)}
+              >
+                <span
+                  title="Your best bank trade rates"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] bg-black/10 text-slate-800"
+                >
+                  <IconBank size={18} />
+                </span>
+                {showRatesTooltip && (
+                  <div className="absolute bottom-full right-0 z-20 mb-1.5 w-48 rounded-[6px] border border-[#C9BD9C] bg-slate-900 p-2 text-[11px] font-bold text-white shadow-xl">
+                    <div className="font-display mb-1 text-[#FFD54A]">
+                      Your Bank Rates
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {RESOURCES.map((r) => (
+                        <span key={r}>
+                          {RESOURCE_META[r].short}: {rates[r]}:1
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close trade composer"
+              className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-black/10 text-slate-800 hover:bg-black/20"
+            >
+              <IconCross size={16} />
+            </button>
+          </div>
         </div>
 
-        {/* Receive strip (green down arrow) */}
-        <div
-          data-testid="trade-receive-strip"
-          className="mb-2 flex min-h-14 items-center gap-2 rounded-xl border-2 border-emerald-300 bg-emerald-50/70 px-3 py-2"
-        >
-          <span className="flex w-16 shrink-0 items-center gap-1 text-xs font-extrabold text-emerald-800">
-            <span aria-hidden="true">↓</span> Get
-          </span>
+        {/* Middle: Get (green down) + Give (red up) on left, Tile buttons on right */}
+        <div className="flex items-stretch gap-2.5">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            {/* Receive row */}
+            <div
+              data-testid="trade-receive-strip"
+              className="flex min-h-[48px] items-center gap-2 rounded-[6px] border border-[#B5C9A8] bg-[#E8F4E2] px-2 py-1"
+            >
+              <IconArrowDown size={18} className="shrink-0 text-[#15803D]" />
+              <div className="flex flex-wrap items-center gap-1">
+                {RESOURCES.filter((r) => ask[r] > 0).map((res) => (
+                  <ResourceCard
+                    key={`ask-${res}`}
+                    resource={res}
+                    manifest={manifest}
+                    count={ask[res]}
+                    size="sm"
+                    ariaLabel={`Remove 1 ${res} from receive`}
+                    onClick={() => removeAsk(res)}
+                  />
+                ))}
+                {askWildcard > 0 && (
+                  <ResourceCard
+                    resource="any"
+                    manifest={manifest}
+                    count={askWildcard}
+                    size="sm"
+                    ariaLabel="Remove 1 wildcard from receive"
+                    onClick={() => setAskWildcard((w) => Math.max(0, w - 1))}
+                  />
+                )}
+                {RESOURCES.every((r) => ask[r] === 0) && askWildcard === 0 && (
+                  <span className="font-display text-xs font-bold text-[#15803D]/75">
+                    Get
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Give row */}
+            <div
+              data-testid="trade-give-strip"
+              className="flex min-h-[48px] items-center gap-2 rounded-[6px] border border-[#D9B4AE] bg-[#F7E5E2] px-2 py-1"
+            >
+              <IconArrowUp size={18} className="shrink-0 text-[#C62828]" />
+              <div className="flex flex-wrap items-center gap-1">
+                {RESOURCES.filter((r) => give[r] > 0).map((res) => (
+                  <ResourceCard
+                    key={`give-${res}`}
+                    resource={res}
+                    manifest={manifest}
+                    count={give[res]}
+                    size="sm"
+                    ariaLabel={`Remove 1 ${res} from give`}
+                    onClick={() => removeGive(res)}
+                  />
+                ))}
+                {RESOURCES.every((r) => give[r] === 0) && (
+                  <span className="font-display text-xs font-bold text-[#C62828]/75">
+                    Give
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right column: two square tile buttons (Bank + Players, or Send Counter) */}
+          <div className="flex shrink-0 flex-col justify-center gap-2">
+            {initial.mode === 'offer' ? (
+              <>
+                <TileButton
+                  testId="trade-bank-send-btn"
+                  size="sm"
+                  tone="amber"
+                  label="Trade with Bank"
+                  disabled={!matchingBank || disabled}
+                  icon={<IconBank size={22} />}
+                  onClick={() => {
+                    if (matchingBank) {
+                      onBankTrade(matchingBank.give, matchingBank.receive);
+                      onClose();
+                    }
+                  }}
+                />
+                <TileButton
+                  testId="trade-players-send-btn"
+                  size="sm"
+                  tone="green"
+                  label="Offer to Players"
+                  disabled={!canProposePlayers || !playerValidity.ok || disabled}
+                  icon={<IconTrade size={22} />}
+                  onClick={() => {
+                    if (canProposePlayers && playerValidity.ok) {
+                      onProposeTrade(
+                        give,
+                        ask,
+                        askWildcard,
+                        selectedTargets ?? undefined,
+                      );
+                      onClose();
+                    }
+                  }}
+                />
+              </>
+            ) : (
+              <TileButton
+                testId="trade-counter-send-btn"
+                size="md"
+                tone="green"
+                label="Send Counter-Offer"
+                disabled={
+                  !playerValidity.ok || disabled || !initial.counterOfferId
+                }
+                icon={<IconCheck size={24} />}
+                onClick={() => {
+                  if (playerValidity.ok && initial.counterOfferId) {
+                    onSendCounter(initial.counterOfferId, give, ask);
+                    onClose();
+                  }
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Hand cards underneath to click into Give + quick bank-rate pills */}
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-2 border-t border-[#C9BD9C] pt-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            {RESOURCES.filter((r) => ask[r] > 0).map((res) => (
-              <ResourceCard
-                key={`ask-${res}`}
-                resource={res}
-                manifest={manifest}
-                count={ask[res]}
-                size="sm"
-                ariaLabel={`Remove 1 ${res} from receive`}
-                onClick={() => removeAsk(res)}
-              />
-            ))}
-            {askWildcard > 0 && (
-              <ResourceCard
-                resource="any"
-                manifest={manifest}
-                count={askWildcard}
-                size="sm"
-                ariaLabel="Remove 1 wildcard from receive"
-                onClick={() => setAskWildcard((w) => Math.max(0, w - 1))}
-              />
-            )}
-            {RESOURCES.every((r) => ask[r] === 0) && askWildcard === 0 && (
-              <span className="text-xs font-semibold text-emerald-700/70">
-                Tap a resource above
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Give strip (red up arrow) */}
-        <div
-          data-testid="trade-give-strip"
-          className="mb-3 flex min-h-14 items-center gap-2 rounded-xl border-2 border-red-300 bg-red-50/70 px-3 py-2"
-        >
-          <span className="flex w-16 shrink-0 items-center gap-1 text-xs font-extrabold text-red-800">
-            <span aria-hidden="true">↑</span> Give
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {RESOURCES.filter((r) => give[r] > 0).map((res) => (
-              <ResourceCard
-                key={`give-${res}`}
-                resource={res}
-                manifest={manifest}
-                count={give[res]}
-                size="sm"
-                ariaLabel={`Remove 1 ${res} from give`}
-                onClick={() => removeGive(res)}
-              />
-            ))}
-            {RESOURCES.every((r) => give[r] === 0) && (
-              <span className="text-xs font-semibold text-red-700/70">
-                Tap your hand below to add cards
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Your hand quick-add row */}
-        <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-600">
-            <span>↑ Tap from your hand to Give</span>
-            {initial.mode === 'offer' && hasAnyBankTrade && (
-              <span className="text-sky-700">Bank rates shown</span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
             {RESOURCES.map((res) => {
               const left = Math.max(0, hand[res] - give[res]);
               return (
-                <div key={`hand-add-${res}`} className="flex flex-col items-center gap-1">
+                <div
+                  key={`hand-add-${res}`}
+                  className="flex flex-col items-center gap-0.5"
+                >
                   <ResourceCard
                     resource={res}
                     manifest={manifest}
@@ -335,7 +398,7 @@ export function TradeComposer({
                       type="button"
                       data-testid={`bank-fill-${res}`}
                       onClick={() => quickFillBank(res)}
-                      className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 hover:bg-sky-200"
+                      className="font-display rounded bg-[#1E3A8A] px-1 text-[9px] font-extrabold text-white hover:bg-[#1D4ED8]"
                     >
                       {rates[res]}:1
                     </button>
@@ -344,128 +407,47 @@ export function TradeComposer({
               );
             })}
           </div>
-        </div>
 
-        {/* Optional target players for player trade */}
-        {initial.mode === 'offer' && canProposePlayers && opponents.length > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-bold text-slate-600">Offer to:</span>
-            <button
-              type="button"
-              onClick={() => setSelectedTargets(null)}
-              className={`rounded-full px-2.5 py-1 font-extrabold ${
-                selectedTargets === null
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              All
-            </button>
-            {opponents.map((opp) => {
-              const s = opp.seat!;
-              const active =
-                selectedTargets !== null && selectedTargets.includes(s);
-              return (
+          {initial.mode === 'offer' &&
+            canProposePlayers &&
+            opponents.length > 0 && (
+              <div className="flex items-center gap-1">
                 <button
-                  key={opp.memberId}
                   type="button"
-                  onClick={() => toggleTargetSeat(s)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
-                    active
-                      ? 'border-sky-600 bg-sky-100 text-sky-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  } ${opp.pauseOffers ? 'opacity-50' : ''}`}
+                  onClick={() => setSelectedTargets(null)}
+                  className={`font-display rounded px-2 py-1 text-[10px] font-extrabold ${
+                    selectedTargets === null
+                      ? 'bg-[#1561A8] text-white'
+                      : 'bg-black/10 text-slate-700'
+                  }`}
                 >
-                  <SeatMark color={opp.color} colorBlind={colorBlind} size={14} />
-                  <span>{opp.name}</span>
-                  {opp.pauseOffers && <span className="text-[10px]">(paused)</span>}
+                  All
                 </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Validation hint */}
-        {!playerValidity.ok && playerValidity.reason && !matchingBank && (
-          <p className="mb-2 text-xs font-semibold text-slate-500">
-            {playerValidity.reason}
-          </p>
-        )}
-
-        {/* Action buttons: separate Bank and Players send buttons */}
-        {initial.mode === 'offer' ? (
-          <div className="relative grid grid-cols-2 gap-3">
-            <div
-              className="relative"
-              onMouseEnter={() => setShowRatesTooltip(true)}
-              onMouseLeave={() => setShowRatesTooltip(false)}
-            >
-              {showRatesTooltip && (
-                <div className="absolute bottom-full left-0 z-10 mb-2 w-56 rounded-xl border border-slate-300 bg-slate-900 p-2.5 text-[11px] font-semibold text-white shadow-xl">
-                  <div className="mb-1 font-extrabold text-amber-300">
-                    Your best bank rates:
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {RESOURCES.map((r) => (
-                      <span key={r}>
-                        {RESOURCE_META[r].short}: {rates[r]}:1
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <button
-                type="button"
-                data-testid="trade-bank-send-btn"
-                disabled={!matchingBank || disabled}
-                onClick={() => {
-                  if (matchingBank) {
-                    onBankTrade(matchingBank.give, matchingBank.receive);
-                    onClose();
-                  }
-                }}
-                className="min-h-11 w-full rounded-xl bg-amber-500 px-3 py-2.5 text-sm font-extrabold text-slate-950 shadow hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-              >
-                Bank Trade
-              </button>
-            </div>
-
-            <button
-              type="button"
-              data-testid="trade-players-send-btn"
-              disabled={!canProposePlayers || !playerValidity.ok || disabled}
-              onClick={() => {
-                if (canProposePlayers && playerValidity.ok) {
-                  onProposeTrade(
-                    give,
-                    ask,
-                    askWildcard,
-                    selectedTargets ?? undefined,
+                {opponents.map((opp) => {
+                  const s = opp.seat!;
+                  const active =
+                    selectedTargets !== null && selectedTargets.includes(s);
+                  return (
+                    <button
+                      key={opp.memberId}
+                      type="button"
+                      title={`Offer to ${opp.name}`}
+                      onClick={() => toggleTargetSeat(s)}
+                      className={`rounded-full p-0.5 ${
+                        active ? 'ring-2 ring-[#FFD54A]' : 'opacity-70 hover:opacity-100'
+                      }`}
+                    >
+                      <PlayerAvatar
+                        color={opp.color}
+                        colorBlind={colorBlind}
+                        size={22}
+                      />
+                    </button>
                   );
-                  onClose();
-                }
-              }}
-              className="min-h-11 w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-sm font-extrabold text-white shadow hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-            >
-              Offer to Players
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            data-testid="trade-counter-send-btn"
-            disabled={!playerValidity.ok || disabled || !initial.counterOfferId}
-            onClick={() => {
-              if (playerValidity.ok && initial.counterOfferId) {
-                onSendCounter(initial.counterOfferId, give, ask);
-                onClose();
-              }
-            }}
-            className="min-h-12 w-full rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-extrabold text-white shadow hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-          >
-            Send Counter-Offer
-          </button>
-        )}
+                })}
+              </div>
+            )}
+        </div>
       </div>
     </div>
   );

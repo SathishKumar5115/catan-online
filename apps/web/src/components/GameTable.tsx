@@ -9,7 +9,6 @@ import {
   type PlayerView,
   type PublicRoomInfo,
   type Resource,
-  type ResourceMap,
   type RoomDeadlineInfo,
   type SeatColor,
   type TradeOffer,
@@ -21,8 +20,10 @@ import { useWakeLock } from '../hooks/useWakeLock.js';
 import type { ArtManifest } from '../lib/art.js';
 import { soundManager } from '../lib/audio.js';
 import type { PlayerPreferences } from '../lib/player-settings.js';
+import { buildJoinLink } from '../lib/session.js';
 import { RESOURCE_META } from '../lib/theme.js';
 import {
+  BOARD_HEX_SIZE,
   BoardSvg,
   type FlyingCardAnim,
   type PendingSpotSelection,
@@ -35,15 +36,37 @@ import {
   type BoardActionMode,
 } from '../board/legal-spots.js';
 import { ActiveOfferCard } from './ActiveOfferCard.js';
-import { CountdownRing } from './CountdownRing.js';
+import { TimerBox } from './CountdownRing.js';
 import { DevCardsSheet } from './DevCardsSheet.js';
 import { DiceChartModal } from './DiceChartModal.js';
 import { DiceWidget } from './DiceWidget.js';
 import { DiscardSheet } from './DiscardSheet.js';
-import { BankStrip, LogChatPanel } from './LogChatPanel.js';
+import {
+  IconBuildMenu,
+  IconChat,
+  IconCity,
+  IconCross,
+  IconDevCard,
+  IconDice,
+  IconEndTurn,
+  IconFlag,
+  IconFullscreen,
+  IconInfo,
+  IconKnight,
+  IconLog,
+  IconLongestRoad,
+  IconRoad,
+  IconRules,
+  IconSettings,
+  IconSettlement,
+  IconTrade,
+} from './Icons.js';
+import { BankStrip, ChatBox, GameLogFeed } from './LogChatPanel.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 import { PhonePlayerStrip, PlayerRows } from './PlayerRows.js';
 import { ResourceCard } from './ResourceIcon.js';
 import { StealPicker, type StealCandidateInfo } from './StealPicker.js';
+import { TileButton } from './TileButton.js';
 import {
   TradeComposer,
   type TradeComposerInitial,
@@ -106,6 +129,7 @@ export function GameTable({
   const [manualBuildMode, setManualBuildMode] = useState<
     'road' | 'settlement' | 'city' | null
   >(null);
+  const [phoneBuildMenuOpen, setPhoneBuildMenuOpen] = useState(false);
   const [pendingSpot, setPendingSpot] = useState<PendingSpotSelection | null>(
     null,
   );
@@ -119,21 +143,21 @@ export function GameTable({
     nonce: number;
   } | null>(null);
   const [diceChartOpen, setDiceChartOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
 
-  // Right column & drawers
-  const [drawerOpen, setDrawerOpen] = useState(() =>
+  // Tablet drawer & Phone bottom sheets
+  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(() =>
     vp.mode === 'tablet' ? vp.isLandscape : false,
   );
-  const [logTab, setLogTab] = useState<'log' | 'chat'>('log');
+  const [phoneSheet, setPhoneSheet] = useState<'log' | 'chat' | null>(null);
+  const [chatExpanded, setChatExpanded] = useState(false);
   const [lastReadChatId, setLastReadChatId] = useState<number>(
     () => room.chat.at(-1)?.id ?? 0,
   );
-  const [collapsedLog, setCollapsedLog] = useState(false);
-  const [collapsedBank, setCollapsedBank] = useState(false);
-  const [collapsedPlayers, setCollapsedPlayers] = useState(false);
 
   // Animations state
   const [diceRolling, setDiceRolling] = useState(false);
@@ -144,27 +168,27 @@ export function GameTable({
 
   useEffect(() => {
     if (isTablet) {
-      setDrawerOpen(vp.isLandscape);
+      setTabletDrawerOpen(vp.isLandscape);
     }
   }, [isTablet, vp.isLandscape]);
 
-  // Clear pending selection on stepId change or server rejection
+  // Clear pending selection on stepId change or rejection
   useEffect(() => {
     setPendingSpot(null);
     setBuyConfirmOpen(false);
     setManualBuildMode(null);
+    setPhoneBuildMenuOpen(false);
   }, [view.stepId, rejectionNonce]);
 
-  // Unread chat tracking
   const latestChatId = room.chat.at(-1)?.id ?? 0;
   useEffect(() => {
-    if (logTab === 'chat' && (isDesktop || drawerOpen)) {
+    if ((isPhone && phoneSheet === 'chat') || (!isPhone && chatExpanded)) {
       setLastReadChatId(latestChatId);
     }
-  }, [logTab, isDesktop, drawerOpen, latestChatId]);
+  }, [isPhone, phoneSheet, chatExpanded, latestChatId]);
   const unreadChat = latestChatId > lastReadChatId;
 
-  // Watch new log entries for SFX + bounded animations (inside server grace windows)
+  // Watch new log entries for SFX + bounded animations
   useEffect(() => {
     const newEntries = view.log.filter((e) => e.id > lastLogIdRef.current);
     if (newEntries.length === 0) return;
@@ -195,7 +219,7 @@ export function GameTable({
           for (const hex of matchingHexes) {
             if (hex.terrain === 'desert') continue;
             const res = TERRAIN_TO_RESOURCE[hex.terrain];
-            const pt = gridToPixel(hex.x, hex.y, 58);
+            const pt = gridToPixel(hex.x, hex.y, BOARD_HEX_SIZE);
             particles.push({
               id: `${entry.id}-${hex.id}`,
               from: pt,
@@ -255,7 +279,14 @@ export function GameTable({
     return () => {
       for (const t of timers) window.clearTimeout(t);
     };
-  }, [view.log, view.lastRoll, view.board.hexes, view.robberHexId, view.activeSeat, you.seat]);
+  }, [
+    view.log,
+    view.lastRoll,
+    view.board.hexes,
+    view.robberHexId,
+    view.activeSeat,
+    you.seat,
+  ]);
 
   const seatColors = useMemo(() => {
     const m = new Map<number, SeatColor>();
@@ -276,6 +307,7 @@ export function GameTable({
   const viewerSeat = you.seat;
   const viewerColor =
     viewerSeat !== null ? (seatColors.get(viewerSeat) ?? 'red') : 'red';
+  const activeSeatColor = seatColors.get(view.activeSeat) ?? viewerColor;
   const selfHand = view.self?.resources ?? null;
   const selfHandTotal = selfHand ? totalResources(selfHand) : 0;
   const selfPlayer =
@@ -285,10 +317,12 @@ export function GameTable({
 
   const legalSpots = useMemo(() => extractLegalBoardSpots(legal), [legal]);
 
-  // Automatic vs manual board placement mode
   const activeBoardMode: BoardActionMode = useMemo(() => {
     if (viewerSeat === null) return null;
-    if (view.phase === 'setupSettlement' && legalSpots.settlementCorners.length > 0) {
+    if (
+      view.phase === 'setupSettlement' &&
+      legalSpots.settlementCorners.length > 0
+    ) {
       return 'settlement';
     }
     if (
@@ -315,7 +349,6 @@ export function GameTable({
     return null;
   }, [viewerSeat, view.phase, legalSpots, manualBuildMode]);
 
-  // Legal action availability
   const canRoll = hasActionType(legal, 'ROLL_DICE');
   const canEndTurn = hasActionType(legal, 'END_TURN');
   const canEndPaired = hasActionType(legal, 'END_PAIRED_ACTION');
@@ -356,7 +389,6 @@ export function GameTable({
     [stealActions, view.players, seatNames, seatColors],
   );
 
-  // Turn alerts
   const isMyActiveTurn =
     viewerSeat !== null &&
     (view.activeSeat === viewerSeat || legal?.mustDiscard !== undefined);
@@ -373,19 +405,19 @@ export function GameTable({
     turnBannerText,
   );
 
-  // Viewer deadline
-  const viewerDeadline =
-    viewerSeat !== null
-      ? deadline?.seats.find((d) => d.seat === viewerSeat) ?? null
-      : null;
+  const activeDeadline =
+    (viewerSeat !== null
+      ? deadline?.seats.find((d) => d.seat === viewerSeat)
+      : null) ??
+    deadline?.seats[0] ??
+    null;
 
-  // Build plain-English status pill text
   const statusText = useMemo(() => {
     const activeName =
       seatNames.get(view.activeSeat) ?? `Seat ${view.activeSeat + 1}`;
     const isMe = viewerSeat === view.activeSeat;
 
-    if (room.paused) return 'Game paused by host';
+    if (room.paused) return 'Game paused';
     if (legal?.mustDiscard !== undefined && selfHand) {
       return `Discard ${legal.mustDiscard} of ${selfHandTotal}`;
     }
@@ -393,7 +425,7 @@ export function GameTable({
       const waiting = Object.keys(view.pendingDiscards)
         .map((s) => seatNames.get(Number(s)) ?? `Seat ${Number(s) + 1}`)
         .join(', ');
-      return `Waiting for ${waiting} to discard`;
+      return `Waiting for ${waiting}`;
     }
     if (
       view.currentTrade &&
@@ -407,12 +439,10 @@ export function GameTable({
       return `Answer ${fromName}'s trade`;
     }
     if (view.phase === 'setupSettlement') {
-      return isMe
-        ? 'Place your settlement'
-        : `${activeName} is placing a settlement`;
+      return isMe ? 'Place settlement' : `${activeName} placing settlement`;
     }
     if (view.phase === 'setupRoad') {
-      return isMe ? 'Place your starting road' : `${activeName} is placing a road`;
+      return isMe ? 'Place road' : `${activeName} placing road`;
     }
     if (view.phase === 'beforeRoll') {
       if (
@@ -423,44 +453,28 @@ export function GameTable({
       ) {
         const p2Name =
           seatNames.get(view.player2Seat) ?? `Seat ${view.player2Seat + 1}`;
-        return `${activeName}'s turn, then ${p2Name} builds`;
+        return `${activeName}'s turn, then ${p2Name}`;
       }
-      return isMe ? 'Roll the dice' : `Waiting for ${activeName} to roll`;
+      return isMe ? 'Roll dice' : `${activeName} rolling`;
     }
     if (view.phase === 'moveRobber') {
-      return isMe ? 'Move the robber' : `${activeName} is moving the robber`;
+      return isMe ? 'Place robber' : `${activeName} moving robber`;
     }
     if (view.phase === 'steal') {
-      return isMe
-        ? 'Choose a player to steal from'
-        : `${activeName} is stealing a card`;
+      return isMe ? 'Choose steal target' : `${activeName} stealing`;
     }
     if (view.phase === 'freeRoads') {
       return isMe
         ? `Place free road (${view.freeRoadsRemaining} left)`
-        : `${activeName} is placing free roads`;
+        : `${activeName} placing free roads`;
     }
     if (view.phase === 'pairedAction') {
-      return isMe
-        ? 'Your build turn (Paired Players)'
-        : `${activeName}'s build turn (Paired Players)`;
+      return isMe ? 'Your build turn' : `${activeName} building (P2)`;
     }
     if (view.phase === 'specialBuild') {
-      return isMe
-        ? 'Your Special Build phase'
-        : `${activeName}'s Special Build phase`;
+      return isMe ? 'Special build' : `${activeName} special build`;
     }
-    if (
-      !isMe &&
-      view.config.seats >= 5 &&
-      view.config.fiveSixRule === 'paired' &&
-      view.player2Seat !== null
-    ) {
-      const p2Name =
-        seatNames.get(view.player2Seat) ?? `Seat ${view.player2Seat + 1}`;
-      return `${activeName}'s turn, then ${p2Name} builds`;
-    }
-    return isMe ? 'Your turn · Trade or Build' : `${activeName}'s turn`;
+    return isMe ? 'Trade or build' : `${activeName}'s turn`;
   }, [
     view.activeSeat,
     view.phase,
@@ -478,7 +492,6 @@ export function GameTable({
     seatNames,
   ]);
 
-  // Action senders (always with stepId from view, never sending seat)
   const handleConfirmSpot = (spot: PendingSpotSelection) => {
     if (spot.kind === 'settlement') {
       onSendAction({
@@ -522,7 +535,29 @@ export function GameTable({
     }
   };
 
-  // Global keyboard shortcuts (ignored while typing in inputs/textareas/selects)
+  const toggleFullscreen = () => {
+    try {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen();
+      } else {
+        void document.exitFullscreen();
+      }
+    } catch {
+      // Fullscreen unsupported
+    }
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(buildJoinLink(room.roomCode));
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // clipboard blocked
+    }
+  };
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -543,8 +578,11 @@ export function GameTable({
         setTradeComposer(null);
         setDevSheetOpen(false);
         setDiceChartOpen(false);
-        setMenuOpen(false);
+        setRulesOpen(false);
+        setInfoOpen(false);
         setEndConfirmOpen(false);
+        setPhoneBuildMenuOpen(false);
+        setPhoneSheet(null);
         return;
       }
 
@@ -568,7 +606,9 @@ export function GameTable({
         setPendingSpot(null);
       } else if (k === 's' && canBuildSettlement) {
         e.preventDefault();
-        setManualBuildMode((cur) => (cur === 'settlement' ? null : 'settlement'));
+        setManualBuildMode((cur) =>
+          cur === 'settlement' ? null : 'settlement',
+        );
         setPendingSpot(null);
       } else if (k === 'c' && canUpgradeCity) {
         e.preventDefault();
@@ -591,7 +631,6 @@ export function GameTable({
   });
 
   const handleOpenCounter = (offer: TradeOffer) => {
-    // Pre-fill counter from responder's perspective: responder gives what offerer asked, asks what offerer gave
     setTradeComposer({
       mode: 'counter',
       counterOfferId: offer.id,
@@ -606,7 +645,7 @@ export function GameTable({
     const items = RESOURCES.filter((r) => cost[r] > 0);
     return (
       <span className="inline-flex items-center gap-1.5">
-        <span className="text-xs font-extrabold uppercase text-slate-600">
+        <span className="font-display text-xs font-extrabold uppercase text-slate-700">
           Cost:
         </span>
         {items.map((res) => {
@@ -628,7 +667,7 @@ export function GameTable({
   };
 
   const primaryTurnLabel = canRoll
-    ? 'Roll'
+    ? 'Roll dice'
     : canEndPaired
       ? 'End build turn'
       : canEndSpecial
@@ -637,87 +676,185 @@ export function GameTable({
   const primaryTurnEnabled =
     !actionPending && (canRoll || canEndTurn || canEndPaired || canEndSpecial);
 
-  const actionBar =
+  // Hand cards (resources at 0 are hidden per Section 5!)
+  const heldResources = selfHand
+    ? RESOURCES.filter((r) => selfHand[r] > 0)
+    : [];
+
+  const handBar =
+    viewerSeat !== null && selfHand ? (
+      <div
+        data-testid="player-hand"
+        className={
+          isPhone
+            ? 'flex w-full items-center justify-between gap-2 bg-[#0F4C85] px-2.5 py-1.5 shadow-inner'
+            : 'parchment-panel flex min-h-[82px] w-[420px] max-w-[44vw] items-center justify-between gap-2 px-2.5 py-1.5'
+        }
+        aria-label="Your hand"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {heldResources.length === 0 ? (
+            <span
+              className={`font-display px-2 text-xs font-bold ${
+                isPhone ? 'text-sky-200' : 'text-slate-500'
+              }`}
+            >
+              No resource cards
+            </span>
+          ) : (
+            heldResources.map((res) => (
+              <ResourceCard
+                key={res}
+                resource={res}
+                manifest={manifest}
+                count={selfHand[res]}
+                size={isPhone ? 'phone' : 'hand'}
+                ariaLabel={`${RESOURCE_META[res].label}: ${selfHand[res]}`}
+                onClick={
+                  tradeComposer
+                    ? () =>
+                        setExternalGiveBump({
+                          resource: res,
+                          nonce: Date.now() + Math.random(),
+                        })
+                    : undefined
+                }
+              />
+            ))
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2 border-l border-[#C9BD9C]/70 pl-2">
+          <span
+            data-testid="hand-total-badge"
+            title="Total resource cards in hand (8+ discards on 7)"
+            className={`font-display flex h-7 min-w-7 items-center justify-center rounded-[5px] px-1.5 text-xs font-extrabold ${
+              selfHandTotal >= 8
+                ? 'bg-[#C62828] text-white'
+                : isPhone
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'bg-[#1E3A8A] text-white'
+            }`}
+          >
+            {selfHandTotal}
+          </span>
+          <ResourceCard
+            resource="dev-generic"
+            manifest={manifest}
+            count={view.self?.devCards.length ?? 0}
+            size={isPhone ? 'phone' : 'hand'}
+            dimmed={(view.self?.devCards.length ?? 0) === 0}
+            ariaLabel={`Open your development cards (${view.self?.devCards.length ?? 0})`}
+            onClick={() => setDevSheetOpen(true)}
+          />
+        </div>
+      </div>
+    ) : null;
+
+  // Right column content (320px on laptop / tablet drawer)
+  const rightColumn = (
+    <div className="flex h-full min-h-0 flex-col gap-1.5 bg-[#1561A8] p-1.5">
+      {/* Top (~35% height): Log on warm parchment */}
+      <div className="h-[34%] min-h-[160px] shrink-0">
+        <GameLogFeed
+          view={view}
+          room={room}
+          viewerSeat={viewerSeat}
+          manifest={manifest}
+          colorBlind={prefs.colorBlind}
+          onOpenDiceChart={() => setDiceChartOpen(true)}
+        />
+      </div>
+
+      {/* Collapsible Chat header */}
+      <div className="shrink-0">
+        <ChatBox
+          room={room}
+          isSpectator={you.isSpectator}
+          colorBlind={prefs.colorBlind}
+          onSendChat={onSendChat}
+          collapsible
+          defaultOpen={false}
+          unread={unreadChat}
+          onToggleOpen={setChatExpanded}
+        />
+      </div>
+
+      {/* Bank row */}
+      <div className="shrink-0">
+        <BankStrip view={view} manifest={manifest} />
+      </div>
+
+      {/* Players: stone rows for opponents, taller parchment panel for self */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+        <PlayerRows
+          view={view}
+          room={room}
+          you={you}
+          deadline={deadline}
+          clockOffsetMs={clockOffsetMs}
+          manifest={manifest}
+          colorBlind={prefs.colorBlind}
+          onTogglePauseOffers={onSetPauseOffers}
+          onToggleAutopilot={onSetAutopilot}
+        />
+      </div>
+    </div>
+  );
+
+  // Desktop/Tablet Action Bar (square 64x64 tile buttons)
+  const desktopActionTiles =
     viewerSeat !== null ? (
       <div
         data-testid="action-bar"
-        className={`flex flex-wrap items-center justify-center gap-1.5 ${
-          isPhone ? 'w-full px-1.5 py-1.5' : ''
-        }`}
+        className="flex items-center gap-2"
       >
-        {/* Trade */}
-        <button
-          type="button"
-          data-testid="action-trade-btn"
-          disabled={!canOpenTrade || actionPending}
+        <TileButton
+          testId="action-trade-btn"
+          size="lg"
+          label={tradeComposer ? 'Close trade' : 'Trade'}
+          active={Boolean(tradeComposer)}
+          disabled={!canOpenTrade && !tradeComposer ? true : actionPending}
+          icon={tradeComposer ? <IconCross size={26} /> : <IconTrade size={28} />}
           onClick={() =>
             setTradeComposer((cur) => (cur ? null : { mode: 'offer' }))
           }
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2 text-xs' : 'min-h-11 px-3.5 text-xs'
-          } rounded-xl border-2 font-extrabold shadow-sm ${
-            tradeComposer
-              ? 'border-sky-700 bg-sky-600 text-white'
-              : 'border-slate-300 bg-white text-slate-900 hover:bg-sky-50'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          Trade
-        </button>
-
-        {/* Buy Dev Card */}
-        <button
-          type="button"
-          data-testid="action-buy-dev-btn"
+        />
+        <TileButton
+          testId="action-buy-dev-btn"
+          size="lg"
+          label="Buy development card"
+          badge={view.devDeckCount}
+          active={buyConfirmOpen}
           disabled={!canBuyDev || actionPending}
+          icon={<IconDevCard size={28} />}
           onMouseEnter={() => setHoverBuild('devCard')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => setBuyConfirmOpen((o) => !o)}
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2 text-xs' : 'min-h-11 px-3 text-xs'
-          } rounded-xl border-2 font-extrabold shadow-sm ${
-            buyConfirmOpen
-              ? 'border-purple-700 bg-purple-600 text-white'
-              : 'border-slate-300 bg-white text-slate-900 hover:bg-purple-50'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          <span>Card</span>
-          <span className="ml-1 rounded bg-slate-200 px-1 text-[10px] text-slate-800">
-            {view.devDeckCount}
-          </span>
-        </button>
-
-        {/* Road */}
-        <button
-          type="button"
-          data-testid="action-road-btn"
+        />
+        <TileButton
+          testId="action-road-btn"
+          size="lg"
+          label="Road"
+          badge={selfPlayer?.piecesLeft.roads}
+          active={manualBuildMode === 'road'}
           disabled={!canBuildRoad || actionPending}
+          icon={<IconRoad size={28} />}
           onMouseEnter={() => setHoverBuild('road')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
             setManualBuildMode((cur) => (cur === 'road' ? null : 'road'));
             setPendingSpot(null);
           }}
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2 text-xs' : 'min-h-11 px-3 text-xs'
-          } rounded-xl border-2 font-extrabold shadow-sm ${
-            manualBuildMode === 'road'
-              ? 'border-amber-600 bg-amber-400 text-slate-950'
-              : 'border-slate-300 bg-white text-slate-900 hover:bg-amber-50'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          <span>Road</span>
-          {selfPlayer && (
-            <span className="ml-1 rounded bg-slate-200 px-1 text-[10px] text-slate-800">
-              {selfPlayer.piecesLeft.roads}
-            </span>
-          )}
-        </button>
-
-        {/* Settlement */}
-        <button
-          type="button"
-          data-testid="action-settlement-btn"
+        />
+        <TileButton
+          testId="action-settlement-btn"
+          size="lg"
+          label="Settlement"
+          badge={selfPlayer?.piecesLeft.settlements}
+          active={manualBuildMode === 'settlement'}
           disabled={!canBuildSettlement || actionPending}
+          icon={<IconSettlement size={28} />}
           onMouseEnter={() => setHoverBuild('settlement')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
@@ -726,55 +863,35 @@ export function GameTable({
             );
             setPendingSpot(null);
           }}
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2 text-xs' : 'min-h-11 px-3 text-xs'
-          } rounded-xl border-2 font-extrabold shadow-sm ${
-            manualBuildMode === 'settlement'
-              ? 'border-amber-600 bg-amber-400 text-slate-950'
-              : 'border-slate-300 bg-white text-slate-900 hover:bg-amber-50'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          <span>{isPhone ? 'Settle' : 'Settlement'}</span>
-          {selfPlayer && (
-            <span className="ml-1 rounded bg-slate-200 px-1 text-[10px] text-slate-800">
-              {selfPlayer.piecesLeft.settlements}
-            </span>
-          )}
-        </button>
-
-        {/* City */}
-        <button
-          type="button"
-          data-testid="action-city-btn"
+        />
+        <TileButton
+          testId="action-city-btn"
+          size="lg"
+          label="City"
+          badge={selfPlayer?.piecesLeft.cities}
+          active={manualBuildMode === 'city'}
           disabled={!canUpgradeCity || actionPending}
+          icon={<IconCity size={28} />}
           onMouseEnter={() => setHoverBuild('city')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
             setManualBuildMode((cur) => (cur === 'city' ? null : 'city'));
             setPendingSpot(null);
           }}
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2 text-xs' : 'min-h-11 px-3 text-xs'
-          } rounded-xl border-2 font-extrabold shadow-sm ${
-            manualBuildMode === 'city'
-              ? 'border-amber-600 bg-amber-400 text-slate-950'
-              : 'border-slate-300 bg-white text-slate-900 hover:bg-amber-50'
-          } disabled:cursor-not-allowed disabled:opacity-40`}
-        >
-          <span>City</span>
-          {selfPlayer && (
-            <span className="ml-1 rounded bg-slate-200 px-1 text-[10px] text-slate-800">
-              {selfPlayer.piecesLeft.cities}
-            </span>
-          )}
-        </button>
-
-        {/* 5-6 Special Build Flag toggle */}
+        />
         {(canFlagSpecial || canUnflagSpecial) && (
-          <button
-            type="button"
-            data-testid="action-special-build-flag-btn"
+          <TileButton
+            testId="action-special-build-flag-btn"
+            size="lg"
+            tone={canUnflagSpecial ? 'red' : 'amber'}
+            active={canUnflagSpecial}
+            label={
+              canUnflagSpecial
+                ? 'Flagged for Special Build (click to cancel)'
+                : 'Flag for Special Build'
+            }
             disabled={actionPending}
+            icon={<IconFlag size={26} />}
             onClick={() =>
               onSendAction({
                 type: canFlagSpecial
@@ -782,341 +899,190 @@ export function GameTable({
                   : 'UNFLAG_SPECIAL_BUILD',
               })
             }
-            className={`${
-              isPhone ? 'min-h-12 px-2.5 text-xs' : 'min-h-11 px-3 text-xs'
-            } rounded-xl border-2 font-extrabold shadow-sm ${
-              canUnflagSpecial
-                ? 'border-rose-700 bg-rose-600 text-white'
-                : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
-            }`}
-          >
-            {canUnflagSpecial ? '⚑ Flagged' : '⚑ Build'}
-          </button>
-        )}
-
-        {/* Roll / End Turn */}
-        <button
-          type="button"
-          data-testid="action-primary-turn-btn"
-          disabled={!primaryTurnEnabled}
-          onClick={handleRollOrEnd}
-          className={`${
-            isPhone ? 'min-h-12 flex-1 px-2.5 text-xs' : 'min-h-11 px-4 text-sm'
-          } rounded-xl font-extrabold shadow transition-colors ${
-            canRoll
-              ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-300 hover:bg-amber-300'
-              : primaryTurnEnabled
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'cursor-not-allowed bg-slate-200 text-slate-400'
-          }`}
-        >
-          {primaryTurnLabel}
-        </button>
-      </div>
-    ) : null;
-
-  const handRow =
-    viewerSeat !== null && selfHand ? (
-      <div
-        data-testid="player-hand"
-        className="flex items-center gap-2"
-        aria-label="Your resource hand"
-      >
-        <div className="flex items-center gap-1.5">
-          {RESOURCES.map((res) => (
-            <ResourceCard
-              key={res}
-              resource={res}
-              manifest={manifest}
-              count={selfHand[res]}
-              size={isPhone ? 'sm' : 'md'}
-              dimmed={selfHand[res] === 0}
-              ariaLabel={`${RESOURCE_META[res].label}: ${selfHand[res]}`}
-              onClick={
-                tradeComposer && selfHand[res] > 0
-                  ? () =>
-                      setExternalGiveBump({
-                        resource: res,
-                        nonce: Date.now() + Math.random(),
-                      })
-                  : undefined
-              }
-            />
-          ))}
-        </div>
-
-        {/* Hand total badge — turns red at 8+ */}
-        <span
-          data-testid="hand-total-badge"
-          title="Total resource cards in hand (discard half on 7 if 8+)"
-          className={`flex h-7 min-w-7 items-center justify-center rounded-full px-2 font-mono text-xs font-extrabold ${
-            selfHandTotal >= 8
-              ? 'bg-red-600 text-white ring-2 ring-red-300'
-              : 'bg-slate-200 text-slate-800'
-          }`}
-        >
-          {selfHandTotal}
-        </span>
-
-        {/* Development cards stack */}
-        <div className="border-l border-slate-300 pl-2">
-          <ResourceCard
-            resource="dev-generic"
-            manifest={manifest}
-            count={view.self?.devCards.length ?? 0}
-            size={isPhone ? 'sm' : 'md'}
-            dimmed={(view.self?.devCards.length ?? 0) === 0}
-            ariaLabel={`Open your development cards (${view.self?.devCards.length ?? 0})`}
-            onClick={() => setDevSheetOpen(true)}
-            className="ring-2 ring-purple-400/70"
           />
-        </div>
+        )}
+        <TileButton
+          testId="action-primary-turn-btn"
+          size="lg"
+          tone={canRoll ? 'amber' : primaryTurnEnabled ? 'green' : 'default'}
+          label={primaryTurnLabel}
+          disabled={!primaryTurnEnabled}
+          icon={canRoll ? <IconDice size={30} /> : <IconEndTurn size={28} />}
+          onClick={handleRollOrEnd}
+        />
       </div>
     ) : null;
 
-  const rightColumnContent = (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      {/* Collapsible Log & Chat */}
-      <div
-        className={`flex min-h-0 flex-col border-b border-slate-200 ${
-          collapsedLog ? 'shrink-0' : 'flex-1'
-        }`}
-      >
-        {isDesktop && (
-          <button
-            type="button"
-            onClick={() => setCollapsedLog((c) => !c)}
-            className="flex items-center justify-between bg-slate-100 px-3 py-1 text-[11px] font-extrabold uppercase text-slate-600 hover:bg-slate-200"
-          >
-            <span>Log &amp; Chat</span>
-            <span>{collapsedLog ? '▸' : '▾'}</span>
-          </button>
-        )}
-        {!collapsedLog && (
-          <div className="min-h-0 flex-1">
-            <LogChatPanel
-              view={view}
-              room={room}
-              viewerSeat={viewerSeat}
-              isSpectator={you.isSpectator}
-              manifest={manifest}
-              colorBlind={prefs.colorBlind}
-              activeTab={logTab}
-              unreadChat={unreadChat}
-              onTabChange={setLogTab}
-              onSendChat={onSendChat}
-              onOpenDiceChart={() => setDiceChartOpen(true)}
-              showBankInHeader={isPhone}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Middle: Bank (hidden inside phone drawer since it sits in header) */}
-      {!isPhone && (
-        <div className="shrink-0 border-b border-slate-200">
-          <button
-            type="button"
-            onClick={() => setCollapsedBank((c) => !c)}
-            className="flex w-full items-center justify-between bg-slate-100 px-3 py-1 text-[11px] font-extrabold uppercase text-slate-600 hover:bg-slate-200"
-          >
-            <span>Bank</span>
-            <span>{collapsedBank ? '▸' : '▾'}</span>
-          </button>
-          {!collapsedBank && (
-            <div className="p-2">
-              <BankStrip view={view} manifest={manifest} />
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Bottom: Players (desktop & tablet drawer) */}
-      {!isPhone && (
-        <div className="shrink-0 max-h-[42%] overflow-y-auto">
-          <button
-            type="button"
-            onClick={() => setCollapsedPlayers((c) => !c)}
-            className="sticky top-0 z-10 flex w-full items-center justify-between bg-slate-100 px-3 py-1 text-[11px] font-extrabold uppercase text-slate-600 hover:bg-slate-200"
-          >
-            <span>Players ({view.config.seats})</span>
-            <span>{collapsedPlayers ? '▸' : '▾'}</span>
-          </button>
-          {!collapsedPlayers && (
-            <div className="p-2">
-              <PlayerRows
-                view={view}
-                room={room}
-                you={you}
-                deadline={deadline}
-                clockOffsetMs={clockOffsetMs}
-                colorBlind={prefs.colorBlind}
-                onTogglePauseOffers={onSetPauseOffers}
-                onToggleAutopilot={onSetAutopilot}
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  const lrHolder =
+    view.longestRoad.holder !== null
+      ? seatColors.get(view.longestRoad.holder) ?? null
+      : null;
+  const laHolder =
+    view.largestArmy.holder !== null
+      ? seatColors.get(view.largestArmy.holder) ?? null
+      : null;
 
   return (
     <div
       data-testid="game-table"
-      className="relative flex h-full w-full flex-col overflow-hidden bg-[#2b87c3]"
+      className="relative flex h-full w-full flex-col overflow-hidden bg-[#1561A8]"
     >
-      {/* Top bar */}
-      <header className="z-20 flex h-11 shrink-0 items-center justify-between border-b border-slate-900/20 bg-slate-900 px-3 text-white">
-        <div className="flex items-center gap-2.5">
-          <span className="rounded-lg bg-sky-600 px-2 py-0.5 font-mono text-xs font-extrabold tracking-widest">
-            {room.roomCode}
-          </span>
-          <span className="text-xs font-bold text-slate-300">
-            Turn {view.turnNumber}
-          </span>
-          {you.isSpectator && (
-            <span className="rounded bg-slate-700 px-2 py-0.5 text-[11px] font-extrabold text-amber-300">
-              Spectator
-            </span>
-          )}
-        </div>
-
-        <div className="relative flex items-center gap-1.5">
-          {(isTablet || isPhone) && (
-            <button
-              type="button"
-              data-testid="drawer-toggle-btn"
-              onClick={() => setDrawerOpen((o) => !o)}
-              className="relative min-h-8 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-extrabold text-white hover:bg-slate-700"
-            >
-              {isPhone ? 'Log' : 'Players / Log'}
-              {unreadChat && (
-                <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-red-500" />
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="table-menu-btn"
-            onClick={() => setMenuOpen((o) => !o)}
-            aria-label="Room menu"
-            className="min-h-8 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-extrabold text-white hover:bg-slate-700"
-          >
-            Menu ▾
-          </button>
-
-          {menuOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1 w-48 rounded-xl border border-slate-200 bg-white p-1.5 text-slate-900 shadow-2xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenSettings();
-                }}
-                className="w-full rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-slate-100"
-              >
-                Settings
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setDiceChartOpen(true);
-                }}
-                className="w-full rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-slate-100"
-              >
-                Dice chart
-              </button>
-              {you.isHost && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      if (room.paused) onResume();
-                      else onPause();
-                    }}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-slate-100"
-                  >
-                    {room.paused ? 'Resume game' : 'Pause game'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setEndConfirmOpen(true);
-                    }}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-bold text-red-700 hover:bg-red-50"
-                  >
-                    End game
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onLeave();
-                }}
-                className="w-full rounded-lg px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
-              >
-                Leave table
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* Full-width your-turn / paired-build banner (2 seconds) */}
+      {/* Full-width your-turn / paired-build banner (2 seconds, docked top-centre non-blocking) */}
       {turnBanner && (
         <div
           data-testid="turn-banner"
-          className="pointer-events-none fixed inset-x-0 top-12 z-40 flex justify-center px-4"
+          className="pointer-events-none fixed inset-x-0 top-3 z-40 flex justify-center px-4"
         >
-          <div className="w-full max-w-md rounded-2xl border-2 border-amber-300 bg-amber-400/95 px-5 py-2.5 text-center text-base font-black text-slate-950 shadow-2xl">
+          <div className="parchment-panel font-display border-2 border-[#FFD54A] px-6 py-1.5 text-center text-base font-extrabold text-slate-900 shadow-2xl">
             {turnBanner}
           </div>
         </div>
       )}
 
-      {/* Phone top player strip + one-line status */}
-      {isPhone && (
-        <div className="shrink-0">
-          <PhonePlayerStrip
-            view={view}
-            room={room}
-            you={you}
-            deadline={deadline}
-            clockOffsetMs={clockOffsetMs}
-            colorBlind={prefs.colorBlind}
-            onTogglePauseOffers={onSetPauseOffers}
-            onToggleAutopilot={onSetAutopilot}
-          />
+      {/* ==================== PHONE LAYOUT (<768px, Section 9) ==================== */}
+      {isPhone ? (
+        <div className="flex h-full min-h-0 flex-col bg-[#1561A8]">
+          {/* Phone Top bar: Settings + Info on left, compact Bank in middle, LR/LA icons on right */}
+          <div className="flex shrink-0 items-center justify-between gap-1.5 bg-[#0F4C85] px-1.5 py-1">
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                data-testid="phone-settings-btn"
+                onClick={onOpenSettings}
+                aria-label="Settings"
+                className="round-icon-btn h-8 w-8"
+              >
+                <IconSettings size={16} />
+              </button>
+              <button
+                type="button"
+                data-testid="table-menu-btn"
+                onClick={() => setInfoOpen(true)}
+                aria-label="Room info and controls"
+                className="round-icon-btn h-8 w-8"
+              >
+                <IconInfo size={16} />
+              </button>
+            </div>
+
+            <div className="min-w-0 flex-1 overflow-x-auto">
+              <BankStrip view={view} manifest={manifest} compact />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <span
+                title="Longest Road holder"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/60"
+                style={{
+                  backgroundColor: lrHolder ? undefined : 'rgba(255,255,255,0.15)',
+                }}
+              >
+                {lrHolder ? (
+                  <PlayerAvatar color={lrHolder} colorBlind={prefs.colorBlind} size={22} />
+                ) : (
+                  <IconLongestRoad size={14} className="text-sky-200" />
+                )}
+              </span>
+              <span
+                title="Largest Army holder"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/60"
+                style={{
+                  backgroundColor: laHolder ? undefined : 'rgba(255,255,255,0.15)',
+                }}
+              >
+                {laHolder ? (
+                  <PlayerAvatar color={laHolder} colorBlind={prefs.colorBlind} size={22} />
+                ) : (
+                  <IconKnight size={14} className="text-sky-200" />
+                )}
+              </span>
+            </div>
+          </div>
+
+          {/* Phone Player strip */}
+          <div className="shrink-0 bg-[#125696]">
+            <PhonePlayerStrip
+              view={view}
+              room={room}
+              you={you}
+              manifest={manifest}
+              colorBlind={prefs.colorBlind}
+            />
+          </div>
+
+          {/* Blue status tile under player strip with step + mm:ss timer */}
           <div
             data-testid="status-pill"
-            className="flex items-center justify-between gap-2 bg-slate-900/90 px-3 py-1.5 text-xs font-extrabold text-white"
+            className="mx-2 mt-1 flex shrink-0 items-center justify-between gap-2 rounded-[6px] border border-sky-300/60 bg-[#1D63B8] px-3 py-1 text-white shadow"
           >
-            <span className="truncate">{statusText}</span>
-            {viewerDeadline && (
-              <CountdownRing
-                deadlineAt={viewerDeadline.deadlineAt}
+            <div className="flex min-w-0 items-center gap-2">
+              <PlayerAvatar
+                color={activeSeatColor}
+                colorBlind={prefs.colorBlind}
+                size={22}
+              />
+              <span className="font-display truncate text-xs font-extrabold">
+                {statusText}
+              </span>
+            </div>
+            {activeDeadline && (
+              <TimerBox
+                deadlineAt={activeDeadline.deadlineAt}
                 clockOffsetMs={clockOffsetMs}
                 paused={deadline?.paused}
-                remainingMsWhenPaused={viewerDeadline.remainingMs}
+                remainingMsWhenPaused={activeDeadline.remainingMs}
                 compact
               />
             )}
           </div>
-        </div>
-      )}
 
-      {/* Main body: Board + Desktop right column */}
-      <div className="relative flex min-h-0 flex-1">
-        {/* Board + bottom dock column */}
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Board canvas */}
+          {/* Compact trade offer strip UNDER the status strip — never over the board */}
+          {view.currentTrade && (
+            <div className="mx-2 mt-1 shrink-0">
+              <ActiveOfferCard
+                offer={view.currentTrade}
+                viewerSeat={viewerSeat}
+                legal={legal}
+                members={room.members}
+                manifest={manifest}
+                colorBlind={prefs.colorBlind}
+                disabled={actionPending || room.paused}
+                isPhone
+                onAccept={(offerId) =>
+                  onSendAction({
+                    type: 'RESPOND_TRADE',
+                    offerId,
+                    response: 'accept',
+                  })
+                }
+                onDecline={(offerId) =>
+                  onSendAction({
+                    type: 'RESPOND_TRADE',
+                    offerId,
+                    response: 'decline',
+                  })
+                }
+                onOpenCounter={handleOpenCounter}
+                onConfirm={(offerId, partnerSeat) =>
+                  onSendAction({
+                    type: 'CONFIRM_TRADE',
+                    offerId,
+                    partnerSeat,
+                    stepId: view.stepId,
+                  })
+                }
+                onCancel={(offerId) =>
+                  onSendAction({
+                    type: 'CANCEL_TRADE',
+                    offerId,
+                    stepId: view.stepId,
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {/* Middle: Full-width board + floating dice & Log/Chat + Build/Action buttons */}
           <div className="relative min-h-0 flex-1">
             <BoardSvg
               view={view}
@@ -1125,7 +1091,7 @@ export function GameTable({
               colorBlind={prefs.colorBlind}
               reduceMotion={prefs.reduceMotion}
               isTouch={vp.isTouch}
-              isPhone={isPhone}
+              isPhone
               manifest={manifest}
               legalSpots={legalSpots}
               activeMode={activeBoardMode}
@@ -1139,220 +1105,584 @@ export function GameTable({
               onConfirmSpot={handleConfirmSpot}
             />
 
-            {/* Floating Active Trade Offer at top-centre */}
-            {view.currentTrade && (
-              <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex justify-center">
-                <ActiveOfferCard
-                  offer={view.currentTrade}
-                  viewerSeat={viewerSeat}
-                  legal={legal}
-                  members={room.members}
-                  manifest={manifest}
-                  colorBlind={prefs.colorBlind}
-                  disabled={actionPending || room.paused}
-                  isPhone={isPhone}
-                  onAccept={(offerId) =>
-                    onSendAction({
-                      type: 'RESPOND_TRADE',
-                      offerId,
-                      response: 'accept',
-                    })
-                  }
-                  onDecline={(offerId) =>
-                    onSendAction({
-                      type: 'RESPOND_TRADE',
-                      offerId,
-                      response: 'decline',
-                    })
-                  }
-                  onOpenCounter={handleOpenCounter}
-                  onConfirm={(offerId, partnerSeat) =>
-                    onSendAction({
-                      type: 'CONFIRM_TRADE',
-                      offerId,
-                      partnerSeat,
-                      stepId: view.stepId,
-                    })
-                  }
-                  onCancel={(offerId) =>
-                    onSendAction({
-                      type: 'CANCEL_TRADE',
-                      offerId,
-                      stepId: view.stepId,
-                    })
-                  }
-                />
-              </div>
-            )}
-
-            {/* Floating Dice: bottom-right on laptop/tablet (clear of zoom buttons), bottom-left on phone */}
-            <div
-              className={`absolute bottom-3 z-10 ${
-                isPhone ? 'left-3' : 'right-28'
-              }`}
-            >
+            {/* Floating dice (top-left of phone board area when active or compact) */}
+            <div className="absolute right-2 top-2 z-10">
               <DiceWidget
                 lastRoll={view.lastRoll}
                 canRoll={canRoll}
                 rolling={diceRolling}
                 disabled={actionPending || room.paused}
                 reduceMotion={prefs.reduceMotion}
-                compact={isPhone}
+                size={40}
                 onRoll={() =>
                   onSendAction({ type: 'ROLL_DICE', stepId: view.stepId })
                 }
               />
             </div>
+
+            {/* Phone Bottom-left: round Log & Chat buttons */}
+            <div className="absolute bottom-2 left-2 z-20 flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="drawer-toggle-btn"
+                onClick={() =>
+                  setPhoneSheet((cur) => (cur === 'log' ? null : 'log'))
+                }
+                aria-label="Open game log"
+                className="round-icon-btn h-11 w-11"
+              >
+                <IconLog size={20} />
+              </button>
+              <button
+                type="button"
+                data-testid="phone-chat-btn"
+                onClick={() =>
+                  setPhoneSheet((cur) => (cur === 'chat' ? null : 'chat'))
+                }
+                aria-label="Open chat"
+                className="round-icon-btn relative h-11 w-11"
+              >
+                <IconChat size={20} />
+                {unreadChat && (
+                  <span className="absolute right-0.5 top-0.5 h-3 w-3 rounded-full border border-white bg-[#DC2626]" />
+                )}
+              </button>
+            </div>
+
+            {/* Phone Bottom-right: Build submenu + Trade / Build / Dev / Roll-End tiles */}
+            {viewerSeat !== null && (
+              <div
+                data-testid="action-bar"
+                className="absolute bottom-2 right-2 z-20 flex flex-col items-end gap-1.5"
+              >
+                {phoneBuildMenuOpen && (
+                  <div className="flex items-center gap-1.5">
+                    <TileButton
+                      testId="action-road-btn"
+                      size="md"
+                      label="Road"
+                      badge={selfPlayer?.piecesLeft.roads}
+                      active={manualBuildMode === 'road'}
+                      disabled={!canBuildRoad || actionPending}
+                      icon={<IconRoad size={24} />}
+                      onClick={() => {
+                        setManualBuildMode((c) => (c === 'road' ? null : 'road'));
+                        setPhoneBuildMenuOpen(false);
+                      }}
+                    />
+                    <TileButton
+                      testId="action-settlement-btn"
+                      size="md"
+                      label="Settlement"
+                      badge={selfPlayer?.piecesLeft.settlements}
+                      active={manualBuildMode === 'settlement'}
+                      disabled={!canBuildSettlement || actionPending}
+                      icon={<IconSettlement size={24} />}
+                      onClick={() => {
+                        setManualBuildMode((c) =>
+                          c === 'settlement' ? null : 'settlement',
+                        );
+                        setPhoneBuildMenuOpen(false);
+                      }}
+                    />
+                    <TileButton
+                      testId="action-city-btn"
+                      size="md"
+                      label="City"
+                      badge={selfPlayer?.piecesLeft.cities}
+                      active={manualBuildMode === 'city'}
+                      disabled={!canUpgradeCity || actionPending}
+                      icon={<IconCity size={24} />}
+                      onClick={() => {
+                        setManualBuildMode((c) => (c === 'city' ? null : 'city'));
+                        setPhoneBuildMenuOpen(false);
+                      }}
+                    />
+                    <TileButton
+                      testId="action-buy-dev-btn"
+                      size="md"
+                      label="Buy development card"
+                      badge={view.devDeckCount}
+                      active={buyConfirmOpen}
+                      disabled={!canBuyDev || actionPending}
+                      icon={<IconDevCard size={24} />}
+                      onClick={() => {
+                        setBuyConfirmOpen((o) => !o);
+                        setPhoneBuildMenuOpen(false);
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <TileButton
+                    testId="action-trade-btn"
+                    size="md"
+                    label={tradeComposer ? 'Close trade' : 'Trade'}
+                    active={Boolean(tradeComposer)}
+                    disabled={
+                      !canOpenTrade && !tradeComposer ? true : actionPending
+                    }
+                    icon={
+                      tradeComposer ? (
+                        <IconCross size={24} />
+                      ) : (
+                        <IconTrade size={24} />
+                      )
+                    }
+                    onClick={() =>
+                      setTradeComposer((cur) => (cur ? null : { mode: 'offer' }))
+                    }
+                  />
+                  <TileButton
+                    testId="phone-build-menu-btn"
+                    size="md"
+                    label="Build options"
+                    active={phoneBuildMenuOpen || manualBuildMode !== null}
+                    disabled={
+                      !canBuildRoad &&
+                      !canBuildSettlement &&
+                      !canUpgradeCity &&
+                      !canBuyDev
+                    }
+                    icon={<IconBuildMenu size={24} />}
+                    onClick={() => setPhoneBuildMenuOpen((o) => !o)}
+                  />
+                  {(canFlagSpecial || canUnflagSpecial) && (
+                    <TileButton
+                      testId="action-special-build-flag-btn"
+                      size="md"
+                      tone={canUnflagSpecial ? 'red' : 'amber'}
+                      active={canUnflagSpecial}
+                      label={
+                        canUnflagSpecial
+                          ? 'Flagged for Special Build'
+                          : 'Flag for Special Build'
+                      }
+                      disabled={actionPending}
+                      icon={<IconFlag size={22} />}
+                      onClick={() =>
+                        onSendAction({
+                          type: canFlagSpecial
+                            ? 'FLAG_SPECIAL_BUILD'
+                            : 'UNFLAG_SPECIAL_BUILD',
+                        })
+                      }
+                    />
+                  )}
+                  <TileButton
+                    testId="action-primary-turn-btn"
+                    size="md"
+                    tone={
+                      canRoll
+                        ? 'amber'
+                        : primaryTurnEnabled
+                          ? 'green'
+                          : 'default'
+                    }
+                    label={primaryTurnLabel}
+                    disabled={!primaryTurnEnabled}
+                    icon={
+                      canRoll ? (
+                        <IconDice size={26} />
+                      ) : (
+                        <IconEndTurn size={24} />
+                      )
+                    }
+                    onClick={handleRollOrEnd}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Buy Development Card 1-click confirm bar */}
+          {/* Buy card confirm strip on phone */}
           {buyConfirmOpen && canBuyDev && (
             <div
               data-testid="buy-dev-confirm"
-              className="z-30 flex items-center justify-center gap-3 border-t-2 border-purple-400 bg-purple-50 px-4 py-2"
+              className="parchment-panel mx-2 mb-1 flex items-center justify-between gap-2 px-3 py-2"
             >
-              <span className="text-xs font-extrabold text-purple-950">
-                Buy 1 Development Card (1 Ore, 1 Wool, 1 Grain)?
+              <span className="font-display text-xs font-extrabold text-slate-900">
+                Buy Development Card?
               </span>
-              <button
-                type="button"
-                data-testid="buy-dev-confirm-yes"
-                disabled={actionPending}
-                onClick={() => {
-                  onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
-                  setBuyConfirmOpen(false);
-                }}
-                className="rounded-xl bg-purple-700 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-purple-800"
-              >
-                Buy Card
-              </button>
-              <button
-                type="button"
-                onClick={() => setBuyConfirmOpen(false)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
-              >
-                Cancel
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  data-testid="buy-dev-confirm-yes"
+                  disabled={actionPending}
+                  onClick={() => {
+                    onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
+                    setBuyConfirmOpen(false);
+                  }}
+                  className="tile-btn tile-btn-green font-display h-8 px-3 text-xs font-extrabold"
+                >
+                  Buy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBuyConfirmOpen(false)}
+                  className="font-display rounded bg-black/10 px-2.5 py-1 text-xs font-bold text-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Bottom Dock (Laptop/Tablet vs Phone) */}
-          {isPhone ? (
-            viewerSeat !== null && (
-              <div className="shrink-0 border-t border-slate-300 bg-white/95 shadow-inner">
-                <div className="flex justify-center overflow-x-auto px-2 pt-2 pb-1">
-                  {handRow}
+          {/* Phone Bottom bar: full-width hand */}
+          <div className="shrink-0">{handBar}</div>
+
+          {/* Phone Log / Chat bottom sheet */}
+          {phoneSheet && (
+            <div className="fixed inset-0 z-40 flex items-end bg-slate-950/45">
+              <div
+                data-testid="side-drawer"
+                className="parchment-panel flex h-[65vh] w-full flex-col rounded-t-2xl p-2 shadow-2xl"
+              >
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="font-display text-sm font-extrabold uppercase text-slate-900">
+                    {phoneSheet === 'log' ? 'Game Log' : 'Room Chat'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPhoneSheet(null)}
+                    aria-label="Close drawer"
+                    className="flex h-8 w-8 items-center justify-center rounded bg-black/10 text-slate-800"
+                  >
+                    <IconCross size={16} />
+                  </button>
                 </div>
-                {actionBar}
-              </div>
-            )
-          ) : (
-            <div className="shrink-0 border-t border-slate-300 bg-white/95 px-3 py-2 shadow-inner">
-              {/* Status pill above action bar */}
-              <div className="mb-2 flex justify-center">
-                <div
-                  data-testid="status-pill"
-                  className="inline-flex items-center gap-2.5 rounded-full border-2 border-slate-200 bg-slate-50 px-4 py-1 text-xs font-extrabold text-slate-900 shadow-sm"
-                >
-                  {hoverBuild ? (
-                    renderCostPreview(hoverBuild)
+                <div className="min-h-0 flex-1">
+                  {phoneSheet === 'log' ? (
+                    <GameLogFeed
+                      view={view}
+                      room={room}
+                      viewerSeat={viewerSeat}
+                      manifest={manifest}
+                      colorBlind={prefs.colorBlind}
+                      onOpenDiceChart={() => setDiceChartOpen(true)}
+                    />
                   ) : (
-                    <span>{statusText}</span>
-                  )}
-                  {viewerDeadline && (
-                    <CountdownRing
-                      deadlineAt={viewerDeadline.deadlineAt}
-                      clockOffsetMs={clockOffsetMs}
-                      paused={deadline?.paused}
-                      remainingMsWhenPaused={viewerDeadline.remainingMs}
+                    <ChatBox
+                      room={room}
+                      isSpectator={you.isSpectator}
+                      colorBlind={prefs.colorBlind}
+                      onSendChat={onSendChat}
+                      collapsible={false}
+                      defaultOpen
                     />
                   )}
                 </div>
               </div>
-
-              {viewerSeat !== null && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  {handRow}
-                  {actionBar}
-                </div>
-              )}
             </div>
           )}
         </div>
+      ) : (
+        /* ==================== LAPTOP & TABLET LAYOUT (>=768px, Section 6) ==================== */
+        <div className="relative flex h-full min-h-0 w-full">
+          {/* Left + Centre: Board & Bottom bar */}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {/* Board stage */}
+            <div className="relative min-h-0 flex-1">
+              <BoardSvg
+                view={view}
+                seatColors={seatColors}
+                viewerColor={viewerColor}
+                colorBlind={prefs.colorBlind}
+                reduceMotion={prefs.reduceMotion}
+                isTouch={vp.isTouch}
+                isPhone={false}
+                manifest={manifest}
+                legalSpots={legalSpots}
+                activeMode={activeBoardMode}
+                pendingSpot={pendingSpot}
+                flashingHexIds={flashingHexIds}
+                recentPieceIds={recentPieceIds}
+                flyingCards={flyingCards}
+                fitNonce={fitNonce}
+                disabled={actionPending || room.paused}
+                onSelectSpot={setPendingSpot}
+                onConfirmSpot={handleConfirmSpot}
+              />
 
-        {/* Right column on Desktop (360px fixed) */}
-        {isDesktop && (
-          <aside
-            aria-label="Game log, bank, and players"
-            className="w-[360px] shrink-0 border-l-2 border-slate-300 bg-white"
-          >
-            {rightColumnContent}
-          </aside>
-        )}
+              {/* Top-left vertical column of four 40px round icon buttons: Settings, Rules, Fullscreen, Room info */}
+              <div className="absolute left-3 top-3 z-20 flex flex-col gap-2">
+                <button
+                  type="button"
+                  data-testid="board-settings-btn"
+                  title="Settings"
+                  aria-label="Settings"
+                  onClick={onOpenSettings}
+                  className="round-icon-btn h-10 w-10"
+                >
+                  <IconSettings size={20} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="board-rules-btn"
+                  title="Catan rules"
+                  aria-label="Rules"
+                  onClick={() => setRulesOpen(true)}
+                  className="round-icon-btn h-10 w-10"
+                >
+                  <IconRules size={20} />
+                </button>
+                <button
+                  type="button"
+                  title="Toggle full screen"
+                  aria-label="Full screen"
+                  onClick={toggleFullscreen}
+                  className="round-icon-btn h-10 w-10"
+                >
+                  <IconFullscreen size={18} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="table-menu-btn"
+                  title="Room info and host controls"
+                  aria-label="Room info"
+                  onClick={() => setInfoOpen(true)}
+                  className="round-icon-btn h-10 w-10"
+                >
+                  <IconInfo size={20} />
+                </button>
 
-        {/* Drawer on Tablet (300px) and Phone */}
-        {(isTablet || isPhone) && drawerOpen && (
-          <div className="fixed inset-y-11 right-0 z-30 flex">
-            <div
-              className="fixed inset-0 top-11 bg-slate-950/35"
-              onClick={() => setDrawerOpen(false)}
-              aria-hidden="true"
-            />
-            <aside
-              data-testid="side-drawer"
-              aria-label="Log, chat, bank, and players"
-              className={`relative z-10 flex h-full flex-col border-l-2 border-slate-300 bg-white shadow-2xl ${
-                isPhone ? 'w-[86vw] max-w-sm' : 'w-[300px]'
-              }`}
-            >
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="text-xs font-extrabold uppercase text-slate-700">
-                  {isPhone ? 'Log, Chat & Bank' : 'Players, Bank & Log'}
+                {/* Tablet drawer button */}
+                {isTablet && (
+                  <button
+                    type="button"
+                    data-testid="drawer-toggle-btn"
+                    title="Toggle players & log"
+                    aria-label="Players and Log"
+                    onClick={() => setTabletDrawerOpen((o) => !o)}
+                    className="round-icon-btn relative h-10 w-10"
+                  >
+                    <IconLog size={18} />
+                    {unreadChat && (
+                      <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Trade offer docked at TOP-RIGHT of board area against right column (never over board centre!) */}
+              {view.currentTrade && (
+                <div className="pointer-events-none absolute right-2 top-2 z-20 flex flex-col items-end gap-2">
+                  <ActiveOfferCard
+                    offer={view.currentTrade}
+                    viewerSeat={viewerSeat}
+                    legal={legal}
+                    members={room.members}
+                    manifest={manifest}
+                    colorBlind={prefs.colorBlind}
+                    disabled={actionPending || room.paused}
+                    isPhone={false}
+                    onAccept={(offerId) =>
+                      onSendAction({
+                        type: 'RESPOND_TRADE',
+                        offerId,
+                        response: 'accept',
+                      })
+                    }
+                    onDecline={(offerId) =>
+                      onSendAction({
+                        type: 'RESPOND_TRADE',
+                        offerId,
+                        response: 'decline',
+                      })
+                    }
+                    onOpenCounter={handleOpenCounter}
+                    onConfirm={(offerId, partnerSeat) =>
+                      onSendAction({
+                        type: 'CONFIRM_TRADE',
+                        offerId,
+                        partnerSeat,
+                        stepId: view.stepId,
+                      })
+                    }
+                    onCancel={(offerId) =>
+                      onSendAction({
+                        type: 'CANCEL_TRADE',
+                        offerId,
+                        stepId: view.stepId,
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {/* Two separate 56px rounded dice at board's bottom-right */}
+              <div className="absolute bottom-3 right-3 z-10">
+                <DiceWidget
+                  lastRoll={view.lastRoll}
+                  canRoll={canRoll}
+                  rolling={diceRolling}
+                  disabled={actionPending || room.paused}
+                  reduceMotion={prefs.reduceMotion}
+                  size={56}
+                  onRoll={() =>
+                    onSendAction({ type: 'ROLL_DICE', stepId: view.stepId })
+                  }
+                />
+              </div>
+
+              {/* Trade composer anchored over bottom-left hand area (never over board centre) */}
+              {tradeComposer && viewerSeat !== null && (
+                <TradeComposer
+                  view={view}
+                  legal={legal}
+                  members={room.members}
+                  manifest={manifest}
+                  colorBlind={prefs.colorBlind}
+                  disabled={actionPending || room.paused}
+                  isPhone={false}
+                  initial={tradeComposer}
+                  externalGiveBump={externalGiveBump}
+                  onBankTrade={(give, receive) =>
+                    onSendAction({
+                      type: 'BANK_TRADE',
+                      give,
+                      receive,
+                      stepId: view.stepId,
+                    })
+                  }
+                  onProposeTrade={(give, ask, askWildcard, toSeats) =>
+                    onSendAction({
+                      type: 'PROPOSE_TRADE',
+                      give,
+                      ask,
+                      askWildcard,
+                      ...(toSeats ? { toSeats } : {}),
+                      stepId: view.stepId,
+                    })
+                  }
+                  onSendCounter={(offerId, give, ask) =>
+                    onSendAction({
+                      type: 'RESPOND_TRADE',
+                      offerId,
+                      response: { counter: { give, ask } },
+                    })
+                  }
+                  onClose={() => setTradeComposer(null)}
+                />
+              )}
+            </div>
+
+            {/* Buy Development Card 1-click confirm bar */}
+            {buyConfirmOpen && canBuyDev && (
+              <div
+                data-testid="buy-dev-confirm"
+                className="parchment-panel mx-3 mb-1.5 flex items-center justify-center gap-3 px-4 py-2"
+              >
+                <span className="font-display text-xs font-extrabold text-slate-900">
+                  Buy 1 Development Card (1 Ore, 1 Wool, 1 Grain)?
                 </span>
                 <button
                   type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  aria-label="Close drawer"
-                  className="rounded-lg px-2 py-0.5 text-base font-bold text-slate-500 hover:bg-slate-200"
+                  data-testid="buy-dev-confirm-yes"
+                  disabled={actionPending}
+                  onClick={() => {
+                    onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
+                    setBuyConfirmOpen(false);
+                  }}
+                  className="tile-btn tile-btn-green font-display h-9 px-3.5 text-xs font-extrabold"
                 >
-                  ×
+                  Buy Card
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBuyConfirmOpen(false)}
+                  className="font-display rounded-[6px] bg-black/10 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-black/15"
+                >
+                  Cancel
                 </button>
               </div>
-              <div className="min-h-0 flex-1">{rightColumnContent}</div>
-            </aside>
+            )}
+
+            {/* Bottom bar: Hand on left, Parchment status bar + mm:ss timer + square tile buttons centre */}
+            <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 bg-[#1561A8] px-3 pb-2.5 pt-1">
+              {handBar}
+
+              <div className="flex flex-col items-center gap-1.5">
+                {/* Parchment status bar with avatar + plain words + mm:ss timer box */}
+                <div className="flex items-center gap-2">
+                  <div
+                    data-testid="status-pill"
+                    className="parchment-panel flex min-h-[34px] items-center gap-2 px-3 py-1"
+                  >
+                    <PlayerAvatar
+                      color={activeSeatColor}
+                      colorBlind={prefs.colorBlind}
+                      size={24}
+                    />
+                    {hoverBuild ? (
+                      renderCostPreview(hoverBuild)
+                    ) : (
+                      <span className="font-display text-xs font-extrabold text-slate-900">
+                        {statusText}
+                      </span>
+                    )}
+                  </div>
+                  {activeDeadline && (
+                    <TimerBox
+                      deadlineAt={activeDeadline.deadlineAt}
+                      clockOffsetMs={clockOffsetMs}
+                      paused={deadline?.paused}
+                      remainingMsWhenPaused={activeDeadline.remainingMs}
+                    />
+                  )}
+                </div>
+
+                {desktopActionTiles}
+              </div>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Discard sheet */}
-      {legal?.mustDiscard !== undefined && selfHand && (
-        <DiscardSheet
-          hand={selfHand}
-          mustDiscard={legal.mustDiscard}
-          manifest={manifest}
-          disabled={actionPending || room.paused}
-          isPhone={isPhone}
-          onConfirm={(cards) =>
-            onSendAction({ type: 'DISCARD', cards, stepId: view.stepId })
-          }
-        />
+          {/* Right column on Desktop (320px fixed) */}
+          {isDesktop && (
+            <aside
+              aria-label="Game log, chat, bank, and players"
+              className="w-[320px] shrink-0 border-l border-[#0F4C85]"
+            >
+              {rightColumn}
+            </aside>
+          )}
+
+          {/* Tablet drawer (300px) */}
+          {isTablet && tabletDrawerOpen && (
+            <div className="fixed inset-y-0 right-0 z-30 flex">
+              <div
+                className="fixed inset-0 bg-slate-950/35"
+                onClick={() => setTabletDrawerOpen(false)}
+                aria-hidden="true"
+              />
+              <aside
+                data-testid="side-drawer"
+                aria-label="Players, bank, and log"
+                className="relative z-10 flex h-full w-[300px] flex-col border-l border-[#0F4C85] bg-[#1561A8] shadow-2xl"
+              >
+                <div className="flex items-center justify-between bg-[#0F4C85] px-3 py-1.5 text-white">
+                  <span className="font-display text-xs font-extrabold uppercase">
+                    Table Panel
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTabletDrawerOpen(false)}
+                    aria-label="Close drawer"
+                    className="rounded p-1 hover:bg-white/15"
+                  >
+                    <IconCross size={14} />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1">{rightColumn}</div>
+              </aside>
+            </div>
+          )}
+        </div>
       )}
 
-      {/* Steal picker */}
-      {view.phase === 'steal' && stealCandidates.length > 0 && (
-        <StealPicker
-          candidates={stealCandidates}
-          colorBlind={prefs.colorBlind}
-          disabled={actionPending || room.paused}
-          isPhone={isPhone}
-          onSteal={(victimSeat) =>
-            onSendAction({ type: 'STEAL', victimSeat, stepId: view.stepId })
-          }
-        />
-      )}
-
-      {/* Trade composer */}
-      {tradeComposer && viewerSeat !== null && (
+      {/* Trade composer bottom sheet on phone */}
+      {isPhone && tradeComposer && viewerSeat !== null && (
         <TradeComposer
           view={view}
           legal={legal}
@@ -1360,7 +1690,7 @@ export function GameTable({
           manifest={manifest}
           colorBlind={prefs.colorBlind}
           disabled={actionPending || room.paused}
-          isPhone={isPhone}
+          isPhone
           initial={tradeComposer}
           externalGiveBump={externalGiveBump}
           onBankTrade={(give, receive) =>
@@ -1389,6 +1719,34 @@ export function GameTable({
             })
           }
           onClose={() => setTradeComposer(null)}
+        />
+      )}
+
+      {/* Discard sheet */}
+      {legal?.mustDiscard !== undefined && selfHand && (
+        <DiscardSheet
+          hand={selfHand}
+          mustDiscard={legal.mustDiscard}
+          manifest={manifest}
+          disabled={actionPending || room.paused}
+          isPhone={isPhone}
+          onConfirm={(cards) =>
+            onSendAction({ type: 'DISCARD', cards, stepId: view.stepId })
+          }
+        />
+      )}
+
+      {/* Steal picker */}
+      {view.phase === 'steal' && stealCandidates.length > 0 && (
+        <StealPicker
+          candidates={stealCandidates}
+          manifest={manifest}
+          colorBlind={prefs.colorBlind}
+          disabled={actionPending || room.paused}
+          isPhone={isPhone}
+          onSteal={(victimSeat) =>
+            onSendAction({ type: 'STEAL', victimSeat, stepId: view.stepId })
+          }
         />
       )}
 
@@ -1432,6 +1790,161 @@ export function GameTable({
         />
       )}
 
+      {/* Rules modal */}
+      {rulesOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Catan rules quick reference"
+        >
+          <div className="parchment-panel max-h-[85vh] w-full max-w-md overflow-y-auto p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-display text-lg font-extrabold text-slate-900">
+                Catan Rules Summary
+              </h2>
+              <button
+                type="button"
+                onClick={() => setRulesOpen(false)}
+                aria-label="Close rules"
+                className="flex h-8 w-8 items-center justify-center rounded bg-black/10 text-slate-800"
+              >
+                <IconCross size={16} />
+              </button>
+            </div>
+            <ul className="space-y-2 text-xs leading-relaxed text-slate-800">
+              <li>
+                <strong>Goal:</strong> First to <strong>10 Victory Points</strong> on your own turn (or Paired Players build turn).
+              </li>
+              <li>
+                <strong>Costs:</strong> Road (1 Wood, 1 Brick) · Settlement (1 Wood, 1 Brick, 1 Wool, 1 Grain) · City (3 Ore, 2 Grain) · Dev Card (1 Ore, 1 Wool, 1 Grain).
+              </li>
+              <li>
+                <strong>Rolling 7:</strong> Players with 8+ cards discard half (rounded down). Active player moves the robber and steals 1 random card.
+              </li>
+              <li>
+                <strong>Awards:</strong> Longest Road (5+ segments, +2 VP) · Largest Army (3+ Knights, +2 VP).
+              </li>
+              <li>
+                <strong>5–6 Players:</strong> Paired Players (Player 2 acts after Player 1: bank trade, build, buy, 1 dev card) or Special Build Phase (flag during others&apos; turns to build after).
+              </li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* Room info & host controls modal */}
+      {infoOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Room info and controls"
+        >
+          <div className="parchment-panel w-full max-w-sm p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-display text-lg font-extrabold text-slate-900">
+                Room {room.roomCode}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                aria-label="Close room info"
+                className="flex h-8 w-8 items-center justify-center rounded bg-black/10 text-slate-800"
+              >
+                <IconCross size={16} />
+              </button>
+            </div>
+
+            <div className="stone-panel mb-3 space-y-1 p-3 text-xs font-semibold text-slate-800">
+              <div>Turn: {view.turnNumber}</div>
+              <div>
+                Board: {view.config.layout === 'ext56' ? '5–6 Player (30 hexes)' : 'Base (19 hexes)'}
+              </div>
+              <div>
+                Turn Timer:{' '}
+                {room.settings.turnTimer === null
+                  ? 'Off'
+                  : `${room.settings.turnTimer}s`}
+              </div>
+              {you.rejoinCode && (
+                <div>
+                  Rejoin code:{' '}
+                  <span className="font-display font-extrabold">
+                    {you.rejoinCode}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                className="tile-btn font-display h-10 w-full text-xs font-extrabold"
+              >
+                {copiedLink ? 'Invite Link Copied!' : 'Copy Invite Link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoOpen(false);
+                  onOpenSettings();
+                }}
+                className="tile-btn font-display h-10 w-full text-xs font-extrabold"
+              >
+                Settings
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoOpen(false);
+                  setDiceChartOpen(true);
+                }}
+                className="tile-btn font-display h-10 w-full text-xs font-extrabold"
+              >
+                Dice Distribution Chart
+              </button>
+              {you.isHost && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoOpen(false);
+                      if (room.paused) onResume();
+                      else onPause();
+                    }}
+                    className="tile-btn tile-btn-amber font-display h-10 w-full text-xs font-extrabold"
+                  >
+                    {room.paused ? 'Resume Game' : 'Pause Game'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoOpen(false);
+                      setEndConfirmOpen(true);
+                    }}
+                    className="tile-btn tile-btn-red font-display h-10 w-full text-xs font-extrabold"
+                  >
+                    End Game
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoOpen(false);
+                  onLeave();
+                }}
+                className="font-display h-10 w-full rounded-[6px] bg-black/10 text-xs font-extrabold text-slate-800 hover:bg-black/15"
+              >
+                Leave Table
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Host End Game confirmation */}
       {endConfirmOpen && (
         <div
@@ -1440,18 +1953,18 @@ export function GameTable({
           aria-modal="true"
           aria-label="Confirm end game"
         >
-          <div className="w-full max-w-sm rounded-2xl border-2 border-red-300 bg-white p-5 shadow-2xl">
-            <h2 className="text-lg font-extrabold text-slate-900">
+          <div className="parchment-panel w-full max-w-sm p-5 shadow-2xl">
+            <h2 className="font-display text-lg font-extrabold text-slate-900">
               End game for everyone?
             </h2>
-            <p className="mt-1 text-xs font-semibold text-slate-600">
-              This moves the room to the summary screen with no winner and records no stats.
+            <p className="mt-1 text-xs font-semibold text-slate-700">
+              Moves to the summary screen with no winner and records no stats.
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEndConfirmOpen(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700"
+                className="font-display rounded-[6px] bg-black/10 px-4 py-2 text-xs font-extrabold text-slate-800"
               >
                 Cancel
               </button>
@@ -1461,9 +1974,9 @@ export function GameTable({
                   setEndConfirmOpen(false);
                   onEndGame();
                 }}
-                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+                className="tile-btn tile-btn-red font-display h-9 px-4 text-xs font-extrabold"
               >
-                End game
+                End Game
               </button>
             </div>
           </div>
@@ -1474,20 +1987,20 @@ export function GameTable({
       {room.paused && (
         <div
           data-testid="pause-overlay"
-          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 p-4"
         >
-          <div className="w-full max-w-sm rounded-2xl border-2 border-amber-400 bg-white p-6 text-center shadow-2xl">
-            <h2 className="text-xl font-extrabold text-slate-900">
+          <div className="parchment-panel w-full max-w-sm p-6 text-center shadow-2xl">
+            <h2 className="font-display text-xl font-extrabold text-slate-900">
               Game Paused
             </h2>
-            <p className="mt-1 text-sm font-semibold text-slate-600">
+            <p className="mt-1 text-sm font-semibold text-slate-700">
               All timers are frozen until the host resumes.
             </p>
             {you.isHost && (
               <button
                 type="button"
                 onClick={onResume}
-                className="mt-4 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700"
+                className="tile-btn tile-btn-green font-display mt-4 h-11 w-full text-sm font-extrabold"
               >
                 Resume Game
               </button>

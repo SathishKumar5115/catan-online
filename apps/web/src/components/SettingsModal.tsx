@@ -31,21 +31,21 @@ export function SettingsModal({
       aria-modal="true"
       aria-label="Settings"
     >
-      <div className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-slate-300 bg-white p-6 shadow-2xl">
+      <div className="parchment-panel max-h-[88vh] w-full max-w-md overflow-y-auto p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xl font-extrabold text-slate-900">Settings</h2>
+          <h2 className="font-display text-xl font-extrabold text-slate-900">Settings</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="rounded-lg px-2.5 py-1 text-lg font-bold text-slate-500 hover:bg-slate-100"
+            className="rounded px-2.5 py-1 text-lg font-bold text-slate-600 hover:bg-black/10"
           >
             ×
           </button>
         </div>
 
-        <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 p-3.5">
+        <div className="space-y-3">
+          <div className="stone-panel p-3.5">
             <div className="mb-2 flex items-center justify-between">
               <label
                 htmlFor="settings-volume"

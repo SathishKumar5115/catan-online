@@ -1,17 +1,126 @@
 @import "tailwindcss";
 
 :root {
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --sea-bg: #2d88c4;
-  --panel-bg: #ffffff;
-  --panel-border: #cbd5e1;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --sea-deep: #1561A8;
+  --parchment-top: #F6F1E4;
+  --parchment-bot: #E6DFCB;
+  --parchment-border: #C9BD9C;
+  --stone-top: #D8D3C6;
+  --stone-bot: #C9C3B4;
+  --stone-border: #AFA896;
 }
 
 html,
 body,
 #root {
   height: 100%;
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
+  background-color: var(--sea-deep);
+  color: #1E293B;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sea-surface {
+  background-color: #1561A8;
+  background-image: url('/art/sea-1920.webp');
+  background-size: 320px auto;
+  background-repeat: repeat;
+}
+
+.parchment-panel {
+  background: linear-gradient(180deg, #F6F1E4 0%, #E6DFCB 100%);
+  border: 1px solid #C9BD9C;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 2px rgba(130, 114, 78, 0.14),
+    0 2px 5px rgba(15, 23, 42, 0.18);
+}
+
+.stone-panel {
+  background: linear-gradient(180deg, #D8D3C6 0%, #C9C3B4 100%);
+  border: 1px solid #B1AA98;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 2px rgba(70, 62, 48, 0.12);
+}
+
+.tile-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #CDEEF7 0%, #8FD0E6 100%);
+  box-shadow:
+    inset 0 0 0 2px #FFFFFF,
+    inset 0 -2px 0 rgba(21, 97, 168, 0.2),
+    0 3px 6px rgba(15, 23, 42, 0.28);
+  color: #1E293B;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.tile-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.tile-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.tile-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  filter: none;
+}
+
+.tile-btn-active {
+  outline: 3px solid #FFD54A;
+  outline-offset: -1px;
+}
+
+.tile-btn-green {
+  background: linear-gradient(180deg, #86EFAC 0%, #22C55E 100%);
+  color: #052E16;
+}
+
+.tile-btn-red {
+  background: linear-gradient(180deg, #FCA5A5 0%, #EF4444 100%);
+  color: #450A0A;
+}
+
+.tile-btn-amber {
+  background: linear-gradient(180deg, #FEF08A 0%, #F59E0B 100%);
+  color: #451A03;
+}
+
+.round-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #F6F1E4 0%, #E3DBC6 100%);
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.3);
+  color: #1E293B;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.round-icon-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
 }
 
 /* Visible keyboard focus rings everywhere */
@@ -20,14 +129,14 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid #f59e0b;
+  outline: 3px solid #FFD54A;
   outline-offset: 2px;
 }
 
 /* Pulse animation for legal board targets (opacity-only keeps SVG hit bounds rock-steady) */
 @keyframes catan-pulse {
   0%, 100% {
-    opacity: 0.62;
+    opacity: 0.65;
   }
   50% {
     opacity: 1;
@@ -56,10 +165,10 @@ select:focus-visible,
 
 @keyframes catan-build-pop {
   0% {
-    transform: scale(0.4);
+    transform: scale(0.45);
   }
   70% {
-    transform: scale(1.18);
+    transform: scale(1.16);
   }
   100% {
     transform: scale(1);
@@ -67,7 +176,7 @@ select:focus-visible,
 }
 
 .catan-build-pop {
-  animation: catan-build-pop 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: catan-build-pop 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   transform-box: fill-box;
   transform-origin: center;
 }

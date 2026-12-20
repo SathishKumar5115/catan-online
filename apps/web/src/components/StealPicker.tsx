@@ -1,5 +1,7 @@
 import type { SeatColor } from '@catan/shared';
-import { SeatMark } from './SeatMark.js';
+import type { ArtManifest } from '../lib/art.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
+import { ResourceCard } from './ResourceIcon.js';
 
 export interface StealCandidateInfo {
   readonly seat: number;
@@ -10,6 +12,7 @@ export interface StealCandidateInfo {
 
 interface StealPickerProps {
   candidates: readonly StealCandidateInfo[];
+  manifest: ArtManifest | null;
   colorBlind: boolean;
   disabled: boolean;
   isPhone: boolean;
@@ -18,6 +21,7 @@ interface StealPickerProps {
 
 export function StealPicker({
   candidates,
+  manifest,
   colorBlind,
   disabled,
   isPhone,
@@ -34,18 +38,18 @@ export function StealPicker({
       aria-label="Choose a player to steal from"
     >
       <div
-        className={`w-full border-2 border-amber-400 bg-white p-5 shadow-2xl ${
-          isPhone ? 'rounded-t-3xl' : 'max-w-sm rounded-2xl'
+        className={`parchment-panel w-full p-5 shadow-2xl ${
+          isPhone ? 'rounded-t-2xl' : 'max-w-sm'
         }`}
       >
-        <h2 className="text-lg font-extrabold text-slate-900">
+        <h2 className="font-display text-lg font-extrabold text-slate-900">
           Steal a random card
         </h2>
-        <p className="mt-0.5 text-xs font-semibold text-slate-600">
+        <p className="mt-0.5 text-xs font-semibold text-slate-700">
           Pick a player adjacent to the robber.
         </p>
 
-        <div className="mt-4 space-y-2.5">
+        <div className="mt-4 space-y-2">
           {candidates.map((c) => (
             <button
               key={c.seat}
@@ -53,17 +57,25 @@ export function StealPicker({
               data-testid={`steal-victim-${c.seat}`}
               disabled={disabled}
               onClick={() => onSteal(c.seat)}
-              className="flex min-h-12 w-full items-center justify-between rounded-xl border-2 border-slate-300 bg-slate-50 px-4 py-2.5 text-left hover:border-amber-500 hover:bg-amber-50 disabled:opacity-50"
+              className="stone-panel flex min-h-12 w-full items-center justify-between px-3.5 py-2 text-left hover:brightness-105 disabled:opacity-50"
             >
               <span className="flex items-center gap-2.5">
-                <SeatMark color={c.color} colorBlind={colorBlind} size={26} />
-                <span className="text-sm font-extrabold text-slate-900">
+                <PlayerAvatar
+                  color={c.color}
+                  colorBlind={colorBlind}
+                  size={34}
+                />
+                <span className="font-display text-sm font-extrabold text-slate-900">
                   {c.name}
                 </span>
               </span>
-              <span className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-extrabold text-white">
-                {c.resourceCount} {c.resourceCount === 1 ? 'card' : 'cards'}
-              </span>
+              <ResourceCard
+                resource="card-back"
+                manifest={manifest}
+                count={c.resourceCount}
+                size="xs"
+                ariaLabel={`${c.resourceCount} cards`}
+              />
             </button>
           ))}
         </div>

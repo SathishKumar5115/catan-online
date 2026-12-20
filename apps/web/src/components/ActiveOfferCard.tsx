@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   RESOURCES,
   type LegalActionsResult,
@@ -6,8 +7,16 @@ import {
   type TradeOffer,
 } from '@catan/shared';
 import type { ArtManifest } from '../lib/art.js';
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconCheck,
+  IconCross,
+  IconPencil,
+} from './Icons.js';
+import { PlayerAvatar } from './PlayerAvatar.js';
 import { ResourceCard } from './ResourceIcon.js';
-import { SeatMark } from './SeatMark.js';
+import { TileButton } from './TileButton.js';
 
 interface ActiveOfferCardProps {
   offer: TradeOffer;
@@ -25,7 +34,7 @@ interface ActiveOfferCardProps {
   onCancel: (offerId: string) => void;
 }
 
-function ResourceStrip({
+function TinyCardRow({
   map,
   wildcard = 0,
   manifest,
@@ -34,29 +43,47 @@ function ResourceStrip({
   wildcard?: number;
   manifest: ArtManifest | null;
 }) {
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {RESOURCES.filter((r) => map[r] > 0).map((res) => (
+  const nodes: React.ReactNode[] = [];
+  for (const res of RESOURCES) {
+    const count = map[res];
+    for (let i = 0; i < Math.min(count, 6); i++) {
+      nodes.push(
         <ResourceCard
-          key={res}
+          key={`${res}-${i}`}
           resource={res}
           manifest={manifest}
-          count={map[res]}
-          size="xs"
-        />
-      ))}
-      {wildcard > 0 && (
-        <ResourceCard
-          resource="any"
-          manifest={manifest}
-          count={wildcard}
-          size="xs"
-        />
-      )}
-    </span>
-  );
+          size="tiny"
+        />,
+      );
+    }
+    if (count > 6) {
+      nodes.push(
+        <span
+          key={`${res}-more`}
+          className="font-display text-[11px] font-extrabold text-slate-800"
+        >
+          +{count - 6}
+        </span>,
+      );
+    }
+  }
+  for (let i = 0; i < Math.min(wildcard, 4); i++) {
+    nodes.push(
+      <ResourceCard
+        key={`any-${i}`}
+        resource="any"
+        manifest={manifest}
+        size="tiny"
+      />,
+    );
+  }
+  return <span className="inline-flex flex-wrap items-center gap-0.5">{nodes}</span>;
 }
 
+/**
+ * Compact Colonist-style trade offer panel docked at top-right of board (360px wide)
+ * or as a collapsible strip under the phone player strip — NEVER overlapping the board centre.
+ */
 export function ActiveOfferCard({
   offer,
   viewerSeat,
@@ -72,12 +99,15 @@ export function ActiveOfferCard({
   onConfirm,
   onCancel,
 }: ActiveOfferCardProps) {
+  const [collapsed, setCollapsed] = useState(false);
   const memberBySeat = new Map<number, PublicRoomMember>();
   for (const m of members) {
     if (m.seat !== null) memberBySeat.set(m.seat, m);
   }
 
   const offerer = memberBySeat.get(offer.fromSeat);
+  const viewerMember =
+    viewerSeat !== null ? memberBySeat.get(viewerSeat) : null;
   const isOfferer = viewerSeat !== null && viewerSeat === offer.fromSeat;
   const isTarget =
     viewerSeat !== null && !isOfferer && offer.toSeats.includes(viewerSeat);
@@ -114,161 +144,241 @@ export function ActiveOfferCard({
   return (
     <div
       data-testid="active-offer-card"
-      className={`pointer-events-auto w-full border-2 border-amber-400 bg-white/98 p-3.5 shadow-2xl backdrop-blur ${
-        isPhone ? 'rounded-2xl max-w-full' : 'max-w-md rounded-2xl'
+      className={`parchment-panel pointer-events-auto text-slate-900 ${
+        isPhone ? 'w-full px-2.5 py-2' : 'w-[340px] max-w-[360px] p-2.5'
       }`}
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      {/* Header: offerer avatar + name + collapse arrow */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {offerer && (
-            <SeatMark color={offerer.color} colorBlind={colorBlind} size={22} />
+            <PlayerAvatar
+              color={offerer.color}
+              colorBlind={colorBlind}
+              size={26}
+            />
           )}
-          <span className="text-sm font-extrabold text-slate-900">
-            {offerer?.name ?? `Seat ${offer.fromSeat + 1}`} offers a trade
+          <span className="font-display truncate text-xs font-extrabold text-slate-900">
+            {offerer?.name ?? `Seat ${offer.fromSeat + 1}`} offers
           </span>
         </div>
-        {isOfferer && (
+
+        <div className="flex items-center gap-1.5">
+          {isOfferer && (
+            <TileButton
+              testId="offer-cancel-btn"
+              size="sm"
+              tone="red"
+              label="Cancel offer"
+              disabled={disabled}
+              icon={<IconCross size={16} />}
+              onClick={() => onCancel(offer.id)}
+              className="!h-7 !w-7"
+            />
+          )}
           <button
             type="button"
-            data-testid="offer-cancel-btn"
-            disabled={disabled}
-            onClick={() => onCancel(offer.id)}
-            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-extrabold text-red-700 hover:bg-red-100"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Expand trade offer' : 'Collapse trade offer'}
+            className="font-display rounded px-1.5 py-0.5 text-xs font-extrabold text-slate-700 hover:bg-black/10"
           >
-            Cancel
+            {collapsed ? '▾' : '▴'}
           </button>
-        )}
-      </div>
-
-      {/* Give / Ask summary */}
-      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
-        <div className="flex items-center gap-1.5">
-          <span className="text-red-700">Gives:</span>
-          <ResourceStrip map={offer.give} manifest={manifest} />
-        </div>
-        <span className="text-slate-400">⇄</span>
-        <div className="flex items-center gap-1.5">
-          <span className="text-emerald-700">Wants:</span>
-          <ResourceStrip
-            map={offer.ask}
-            wildcard={offer.askWildcard}
-            manifest={manifest}
-          />
         </div>
       </div>
 
-      {/* Responses per target seat */}
-      <div className="space-y-1.5">
-        {offer.toSeats.map((targetSeat) => {
-          const target = memberBySeat.get(targetSeat);
-          const resp = offer.responses[targetSeat] ?? 'pending';
-          const canConfirmThis = isOfferer && confirmableSeats.has(targetSeat);
-
-          return (
-            <div
-              key={targetSeat}
-              data-testid={`offer-response-${targetSeat}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
-            >
-              <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                {target && (
-                  <SeatMark
-                    color={target.color}
+      {!collapsed && (
+        <div className="mt-2 space-y-2">
+          {/* Body: two rows (they give / you give) + responder avatar statuses on the right */}
+          <div className="flex items-center justify-between gap-2 rounded-[5px] bg-black/5 px-2 py-1.5">
+            <div className="space-y-1.5">
+              {/* Row 1: They give (green down arrow) */}
+              <div className="flex items-center gap-1.5">
+                {offerer && (
+                  <PlayerAvatar
+                    color={offerer.color}
                     colorBlind={colorBlind}
-                    size={16}
+                    size={20}
                   />
                 )}
-                <span>{target?.name ?? `Seat ${targetSeat + 1}`}</span>
+                <IconArrowDown size={15} className="text-[#15803D]" />
+                <TinyCardRow map={offer.give} manifest={manifest} />
               </div>
 
-              <div className="flex items-center gap-2">
-                {resp === 'pending' && (
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-500">
-                    Thinking…
-                  </span>
+              {/* Row 2: You give (red up arrow) */}
+              <div className="flex items-center gap-1.5">
+                {viewerMember ? (
+                  <PlayerAvatar
+                    color={viewerMember.color}
+                    colorBlind={colorBlind}
+                    size={20}
+                  />
+                ) : (
+                  <span className="inline-block h-5 w-5 rounded-full bg-slate-400" />
                 )}
-                {resp === 'accepted' && (
-                  <span className="rounded bg-emerald-100 px-2 py-0.5 font-extrabold text-emerald-800">
-                    ✓ Accepted
-                  </span>
-                )}
-                {resp === 'declined' && (
-                  <span className="rounded bg-red-100 px-2 py-0.5 font-bold text-red-700">
-                    ✕ Declined
-                  </span>
-                )}
-                {typeof resp === 'object' && 'counter' in resp && (
-                  <span className="inline-flex flex-wrap items-center gap-1 rounded bg-sky-50 px-2 py-0.5 font-bold text-sky-900">
-                    <span>Counter: gives</span>
-                    <ResourceStrip map={resp.counter.give} manifest={manifest} />
-                    <span>for</span>
-                    <ResourceStrip map={resp.counter.ask} manifest={manifest} />
-                  </span>
-                )}
-
-                {canConfirmThis && (
-                  <button
-                    type="button"
-                    data-testid={`offer-confirm-${targetSeat}`}
-                    disabled={disabled}
-                    onClick={() => onConfirm(offer.id, targetSeat)}
-                    className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white shadow hover:bg-emerald-700"
-                  >
-                    Confirm
-                  </button>
-                )}
+                <IconArrowUp size={15} className="text-[#C62828]" />
+                <TinyCardRow
+                  map={offer.ask}
+                  wildcard={offer.askWildcard}
+                  manifest={manifest}
+                />
               </div>
             </div>
-          );
-        })}
-      </div>
 
-      {/* Responder controls: Decline (left), Counter (middle), Accept (right), >=44/48px tall & >=24px apart */}
-      {isTarget && (
-        <div className="mt-3 flex items-center justify-between gap-6">
-          <button
-            type="button"
-            data-testid="offer-decline-btn"
-            disabled={!canDecline || disabled}
-            onClick={() => onDecline(offer.id)}
-            className={`${
-              isPhone ? 'min-h-12' : 'min-h-11'
-            } flex-1 rounded-xl border-2 px-3 text-sm font-extrabold ${
-              myResponse === 'declined'
-                ? 'border-red-600 bg-red-600 text-white'
-                : 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100'
-            } disabled:opacity-40`}
-          >
-            Decline
-          </button>
+            {/* Small responder avatars with status overlay */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {offer.toSeats.map((targetSeat) => {
+                const target = memberBySeat.get(targetSeat);
+                const resp = offer.responses[targetSeat] ?? 'pending';
+                return (
+                  <div
+                    key={targetSeat}
+                    data-testid={`offer-response-${targetSeat}`}
+                    title={`${target?.name ?? `Seat ${targetSeat + 1}`}: ${
+                      typeof resp === 'object' ? 'countered' : resp
+                    }`}
+                    className="relative inline-flex"
+                  >
+                    {target && (
+                      <PlayerAvatar
+                        color={target.color}
+                        colorBlind={colorBlind}
+                        size={26}
+                      />
+                    )}
+                    <span
+                      className={`absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-white text-white shadow ${
+                        resp === 'accepted'
+                          ? 'bg-[#16A34A]'
+                          : resp === 'declined'
+                            ? 'bg-[#DC2626]'
+                            : typeof resp === 'object'
+                              ? 'bg-[#0284C7]'
+                              : 'bg-slate-600'
+                      }`}
+                    >
+                      {resp === 'accepted' ? (
+                        <IconCheck size={10} />
+                      ) : resp === 'declined' ? (
+                        <IconCross size={10} />
+                      ) : typeof resp === 'object' ? (
+                        <IconPencil size={10} />
+                      ) : (
+                        <span className="text-[8px] font-black leading-none">
+                          •••
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-          <button
-            type="button"
-            data-testid="offer-counter-btn"
-            disabled={!canCounter || disabled}
-            onClick={() => onOpenCounter(offer)}
-            className={`${
-              isPhone ? 'min-h-12' : 'min-h-11'
-            } flex-1 rounded-xl border-2 border-sky-400 bg-sky-50 px-3 text-sm font-extrabold text-sky-900 hover:bg-sky-100 disabled:opacity-40`}
-          >
-            Counter
-          </button>
+          {/* Counter-offers & Offerer Confirm rows */}
+          {offer.toSeats.some((s) => {
+            const r = offer.responses[s];
+            return (
+              (isOfferer && confirmableSeats.has(s)) ||
+              (typeof r === 'object' && 'counter' in r)
+            );
+          }) && (
+            <div className="space-y-1">
+              {offer.toSeats.map((targetSeat) => {
+                const target = memberBySeat.get(targetSeat);
+                const resp = offer.responses[targetSeat];
+                const canConfirmThis =
+                  isOfferer && confirmableSeats.has(targetSeat);
+                const isCounter =
+                  typeof resp === 'object' && resp !== null && 'counter' in resp;
+                if (!canConfirmThis && !isCounter) return null;
 
-          <button
-            type="button"
-            data-testid="offer-accept-btn"
-            disabled={!canAccept || disabled}
-            onClick={() => onAccept(offer.id)}
-            className={`${
-              isPhone ? 'min-h-12' : 'min-h-11'
-            } flex-1 rounded-xl border-2 px-3 text-sm font-extrabold ${
-              myResponse === 'accepted'
-                ? 'border-emerald-700 bg-emerald-700 text-white'
-                : 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
-            } disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-200 disabled:text-slate-400`}
-          >
-            Accept
-          </button>
+                return (
+                  <div
+                    key={`act-${targetSeat}`}
+                    className="stone-panel flex items-center justify-between gap-2 px-2 py-1 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {target && (
+                        <PlayerAvatar
+                          color={target.color}
+                          colorBlind={colorBlind}
+                          size={20}
+                        />
+                      )}
+                      {isCounter ? (
+                        <>
+                          <IconArrowDown size={13} className="text-[#15803D]" />
+                          <TinyCardRow
+                            map={resp.counter.give}
+                            manifest={manifest}
+                          />
+                          <IconArrowUp size={13} className="text-[#C62828]" />
+                          <TinyCardRow
+                            map={resp.counter.ask}
+                            manifest={manifest}
+                          />
+                        </>
+                      ) : (
+                        <span className="font-display font-extrabold text-[#15803D]">
+                          {target?.name} accepted
+                        </span>
+                      )}
+                    </div>
+                    {canConfirmThis && (
+                      <TileButton
+                        testId={`offer-confirm-${targetSeat}`}
+                        size="sm"
+                        tone="green"
+                        label={`Confirm trade with ${target?.name ?? `Seat ${targetSeat + 1}`}`}
+                        disabled={disabled}
+                        icon={<IconCheck size={18} />}
+                        onClick={() => onConfirm(offer.id, targetSeat)}
+                        className="!h-9 !w-9"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Responder action tile buttons: Counter (pencil), Decline (cross), Accept (tick) */}
+          {isTarget && (
+            <div className="flex items-center justify-end gap-4 pt-0.5">
+              <TileButton
+                testId="offer-counter-btn"
+                size="sm"
+                label="Counter offer"
+                disabled={!canCounter || disabled}
+                icon={<IconPencil size={20} />}
+                onClick={() => onOpenCounter(offer)}
+                className={isPhone ? '!h-12 !w-12' : '!h-11 !w-11'}
+              />
+              <TileButton
+                testId="offer-decline-btn"
+                size="sm"
+                tone="red"
+                active={myResponse === 'declined'}
+                label="Decline trade"
+                disabled={!canDecline || disabled}
+                icon={<IconCross size={20} />}
+                onClick={() => onDecline(offer.id)}
+                className={isPhone ? '!h-12 !w-12' : '!h-11 !w-11'}
+              />
+              <TileButton
+                testId="offer-accept-btn"
+                size="sm"
+                tone="green"
+                active={myResponse === 'accepted'}
+                label="Accept trade"
+                disabled={!canAccept || disabled}
+                icon={<IconCheck size={20} />}
+                onClick={() => onAccept(offer.id)}
+                className={isPhone ? '!h-12 !w-12' : '!h-11 !w-11'}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

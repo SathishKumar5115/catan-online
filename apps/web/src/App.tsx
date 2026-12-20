@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { AuthUser, SeatColor } from '@catan/shared';
 import { AdminModal } from './components/AdminModal.js';
 import { AuthModal } from './components/AuthModal.js';
@@ -29,15 +29,30 @@ import {
   savePlayerName,
 } from './lib/session.js';
 
+const LazyDevGallery = import.meta.env.DEV
+  ? lazy(() =>
+      import('./components/DevGallery.js').then((m) => ({
+        default: m.DevGallery,
+      })),
+    )
+  : null;
+
 export default function App() {
   const { prefs, updatePrefs, toggleMute } = usePlayerPreferences();
   const manifest = useArtManifest();
 
+  const [isDevGalleryRoute, setIsDevGalleryRoute] = useState<boolean>(
+    () =>
+      import.meta.env.DEV &&
+      window.location.pathname.replace(/\/+$/, '') === '/dev/gallery',
+  );
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     getRoomCodeFromUrl(),
   );
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [guestName, setGuestName] = useState<string>(() => getSavedPlayerName());
+  const [guestName, setGuestName] = useState<string>(() =>
+    getSavedPlayerName(),
+  );
   const [guestColor, setGuestColor] = useState<SeatColor | null>(() =>
     getSavedGuestColor(),
   );
@@ -45,7 +60,6 @@ export default function App() {
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [homeError, setHomeError] = useState<string | null>(null);
 
-  // Modals
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | null>(
     null,
   );
@@ -54,16 +68,20 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const game = useGameRoom(roomCode);
+  const game = useGameRoom(isDevGalleryRoute ? null : roomCode);
 
-  // Sync browser back/forward navigation
   useEffect(() => {
-    const onPop = () => setRoomCode(getRoomCodeFromUrl());
+    const onPop = () => {
+      setIsDevGalleryRoute(
+        import.meta.env.DEV &&
+          window.location.pathname.replace(/\/+$/, '') === '/dev/gallery',
+      );
+      setRoomCode(getRoomCodeFromUrl());
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Load current user & active room on mount
   const refreshSession = useCallback(async () => {
     const [me, active] = await Promise.all([
       fetchCurrentUser(),
@@ -74,29 +92,45 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refreshSession();
-  }, [refreshSession]);
+    if (!isDevGalleryRoute) {
+      void refreshSession();
+    }
+  }, [refreshSession, isDevGalleryRoute]);
+
+  if (import.meta.env.DEV && isDevGalleryRoute && LazyDevGallery) {
+    return (
+      <Suspense
+        fallback={
+          <div className="sea-surface flex h-full items-center justify-center text-white font-display font-extrabold">
+            Loading gallery…
+          </div>
+        }
+      >
+        <LazyDevGallery manifest={manifest} />
+      </Suspense>
+    );
+  }
 
   const handleGuestNameChange = (next: string) => {
     setGuestName(next);
     savePlayerName(next);
   };
 
-  const enterRoom = useCallback((code: string) => {
+  const enterRoom = (code: string) => {
     const clean = code.trim().toUpperCase();
     setHomeError(null);
     navigateToRoom(clean);
     setRoomCode(clean);
-  }, []);
+  };
 
-  const exitToHome = useCallback(() => {
+  const exitToHome = () => {
     if (roomCode) {
       game.leaveRoom();
     }
     navigateToRoom(null);
     setRoomCode(null);
     void refreshSession();
-  }, [roomCode, game, refreshSession]);
+  };
 
   const handleCreateRoom = async () => {
     setHomeError(null);
@@ -118,7 +152,6 @@ export default function App() {
     }
   };
 
-  // Render screen based on roomCode & room.stage
   let screen: React.ReactNode;
 
   if (!roomCode) {
@@ -147,19 +180,19 @@ export default function App() {
     game.room?.stage === 'EXPIRED'
   ) {
     screen = (
-      <div className="flex min-h-full items-center justify-center bg-[#e8f1f8] p-4">
+      <div className="sea-surface flex min-h-full items-center justify-center p-4">
         <div
           data-testid="room-closed-card"
-          className="w-full max-w-md rounded-2xl border-2 border-slate-300 bg-white p-6 text-center shadow-xl"
+          className="parchment-panel w-full max-w-md p-6 text-center shadow-2xl"
         >
-          <h1 className="text-xl font-extrabold text-slate-900">
+          <h1 className="font-display text-xl font-extrabold text-slate-900">
             {game.kickedReason
               ? 'Removed from room'
               : game.room?.stage === 'EXPIRED'
                 ? 'Room expired'
                 : 'Room closed'}
           </h1>
-          <p className="mt-2 text-sm font-semibold text-slate-600">
+          <p className="mt-2 text-sm font-semibold text-slate-700">
             {game.kickedReason ??
               game.roomClosedReason ??
               'This room is no longer open.'}
@@ -171,7 +204,7 @@ export default function App() {
               setRoomCode(null);
               void refreshSession();
             }}
-            className="mt-5 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-extrabold text-white shadow hover:bg-sky-700"
+            className="tile-btn font-display mt-5 h-11 px-6 text-sm font-extrabold"
           >
             Back to home
           </button>
@@ -180,12 +213,12 @@ export default function App() {
     );
   } else if (!game.room || !game.you) {
     screen = (
-      <div className="flex min-h-full items-center justify-center bg-[#e8f1f8] p-4">
-        <div className="rounded-2xl border-2 border-slate-200 bg-white px-8 py-6 text-center shadow-lg">
-          <div className="font-mono text-lg font-extrabold tracking-widest text-sky-700">
+      <div className="sea-surface flex min-h-full items-center justify-center p-4">
+        <div className="parchment-panel px-8 py-6 text-center shadow-2xl">
+          <div className="font-display text-lg font-extrabold tracking-widest text-[#1561A8]">
             {roomCode}
           </div>
-          <p className="mt-2 text-sm font-bold text-slate-600">
+          <p className="mt-2 text-sm font-bold text-slate-700">
             {game.status === 'disconnected'
               ? 'Reconnecting to room…'
               : 'Connecting to room…'}
@@ -196,7 +229,7 @@ export default function App() {
               navigateToRoom(null);
               setRoomCode(null);
             }}
-            className="mt-4 rounded-xl border border-slate-300 px-4 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+            className="font-display mt-4 rounded-[6px] bg-black/10 px-4 py-1.5 text-xs font-extrabold text-slate-800 hover:bg-black/15"
           >
             Cancel
           </button>
@@ -224,6 +257,7 @@ export default function App() {
         onUpdateSettings={game.updateSettings}
         onToggleReady={() => game.toggleReady()}
         onStart={game.startGame}
+        onSendChat={game.sendChat}
         onClaimRejoinCode={game.claimRejoinCode}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -270,8 +304,10 @@ export default function App() {
     );
   } else {
     screen = (
-      <div className="flex min-h-full items-center justify-center bg-[#e8f1f8]">
-        <p className="text-sm font-bold text-slate-600">Loading board…</p>
+      <div className="sea-surface flex min-h-full items-center justify-center">
+        <p className="font-display text-sm font-extrabold text-white">
+          Loading board…
+        </p>
       </div>
     );
   }

@@ -138,9 +138,9 @@ export function DiceChartModal({
       aria-modal="true"
       aria-label="Dice roll chart"
     >
-      <div className="w-full max-w-md rounded-2xl border-2 border-slate-300 bg-white p-5 shadow-2xl">
+      <div className="parchment-panel w-full max-w-md p-5 shadow-2xl">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-extrabold text-slate-900">Dice Rolls</h2>
+          <h2 className="font-display text-lg font-extrabold text-slate-900">Dice Rolls</h2>
           <button
             type="button"
             onClick={onClose}

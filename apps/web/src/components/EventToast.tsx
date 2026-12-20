@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import type { ToastNotice } from '../hooks/useGameRoom.js';
+import { IconCross } from './Icons.js';
 
 interface EventToastProps {
   toast: ToastNotice | null;
@@ -7,28 +8,28 @@ interface EventToastProps {
 }
 
 export function EventToast({ toast, onDismiss }: EventToastProps) {
-  const tone =
+  const accent =
     toast?.kind === 'error'
-      ? 'border-red-600 bg-red-50 text-red-900'
+      ? 'border-l-4 border-l-[#C62828]'
       : toast?.kind === 'warning'
-        ? 'border-amber-500 bg-amber-50 text-amber-950'
-        : 'border-sky-600 bg-sky-50 text-sky-950';
+        ? 'border-l-4 border-l-[#D97706]'
+        : 'border-l-4 border-l-[#1561A8]';
 
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 top-14 z-50 flex justify-center px-3"
+      className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3"
     >
       <AnimatePresence>
         {toast && (
           <motion.div
             key={toast.id}
             data-testid="event-toast"
-            initial={{ opacity: 0, y: -10, scale: 0.96 }}
+            initial={{ opacity: 0, y: -10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
-            transition={{ duration: 0.18 }}
-            className={`pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border-2 px-3.5 py-2 text-sm font-semibold shadow-lg ${tone}`}
+            exit={{ opacity: 0, y: -8, scale: 0.97 }}
+            transition={{ duration: 0.16 }}
+            className={`parchment-panel pointer-events-auto flex max-w-md items-center gap-2.5 px-3.5 py-2 text-sm font-bold text-slate-900 shadow-2xl ${accent}`}
           >
             <span>{toast.text}</span>
             {onDismiss && (
@@ -36,9 +37,9 @@ export function EventToast({ toast, onDismiss }: EventToastProps) {
                 type="button"
                 onClick={onDismiss}
                 aria-label="Dismiss notification"
-                className="ml-1 rounded px-1.5 py-0.5 text-xs font-bold opacity-70 hover:opacity-100"
+                className="rounded p-1 text-slate-600 hover:bg-black/10"
               >
-                ×
+                <IconCross size={14} />
               </button>
             )}
           </motion.div>
