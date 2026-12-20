@@ -1,0 +1,17 @@
+{
+  "name": "@catan/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "node-dist": "./dist/index.js",
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@catan/shared": "*",
+    "zod": "^3.24.2"
+  }
+}

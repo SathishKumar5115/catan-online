@@ -1,0 +1,19 @@
+{
+  "name": "catan-online",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "sim": "npm run typecheck && node --conditions=node-dist scripts/sim.mjs",
+    "typecheck": "tsc -b packages/shared packages/engine"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
