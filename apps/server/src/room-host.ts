@@ -4,12 +4,14 @@ import {
   defaultActionFor,
   legalActions,
   nextInt,
+  pickRandomBotAction,
   projectStateForPlayer,
   shuffle,
 } from '@catan/engine';
 import {
   ClientMessageSchema,
   DEFAULT_ROOM_SETTINGS,
+  MAX_CHAT_HISTORY,
   MAX_ROOM_MEMBERS,
   MAX_WS_MESSAGE_BYTES,
   MIN_ROOM_MEMBERS,
@@ -20,6 +22,7 @@ import {
   type GameState,
   type PublicRoomInfo,
   type PublicRoomMember,
+  type RoomChatMessage,
   type RoomDeadlineInfo,
   type RoomRegistryStatus,
   type RoomSettings,
@@ -106,6 +109,8 @@ interface StoredRoomSnapshot {
   expireAt: number | null;
   notices: RoomSystemNotice[];
   nextNoticeId: number;
+  chat: RoomChatMessage[];
+  nextChatId: number;
 }
 
 export interface RoomHostOptions {
@@ -136,6 +141,8 @@ const DEFAULT_EMPTY_GAME_EXPIRE_MS = 30 * 60 * 1000;
 const DEFAULT_GAME_OVER_EXPIRE_MS = 30 * 60 * 1000;
 const DEFAULT_DISCONNECTED_GRACE_MS = 60 * 1000;
 const MAX_MESSAGES_PER_SECOND = 20;
+const MAX_CHAT_MESSAGES_PER_WINDOW = 5;
+const CHAT_RATE_WINDOW_MS = 10_000;
 const MAX_NOTICES = 50;
 const MAX_AUTOPILOT_DRAIN_STEPS = 128;
 
@@ -236,6 +243,7 @@ export class RoomHost {
   private loaded = false;
   private snap!: StoredRoomSnapshot;
   private readonly rateBuckets = new Map<string, number[]>();
+  private readonly chatRateBuckets = new Map<string, number[]>();
 
   constructor(options: RoomHostOptions) {
     this.roomCode = options.roomCode.toUpperCase();
@@ -264,7 +272,11 @@ export class RoomHost {
     );
     const nowMs = this.now();
     if (saved) {
-      this.snap = saved;
+      this.snap = {
+        ...saved,
+        chat: Array.isArray(saved.chat) ? saved.chat : [],
+        nextChatId: typeof saved.nextChatId === 'number' ? saved.nextChatId : 1,
+      };
     } else {
       this.snap = {
         created: !this.requireCreated,
@@ -286,6 +298,8 @@ export class RoomHost {
         expireAt: null,
         notices: [],
         nextNoticeId: 1,
+        chat: [],
+        nextChatId: 1,
       };
       if (this.snap.created) {
         await this.persist();
@@ -340,6 +354,97 @@ export class RoomHost {
     return this.buildPublicRoomInfo();
   }
 
+  /** Exposed strictly for unit tests / local E2E test route (never in production). */
+  async setTestSeed(seed: number): Promise<void> {
+    await this.ensureLoaded();
+    if (this.snap.stage !== 'LOBBY') return;
+    this.snap.roomSeed = seed | 0 || 1337;
+    await this.persist();
+  }
+
+  /**
+   * Local E2E helper (never enabled in production): advances the live game using
+   * real engine legal actions until a target phase/condition is reached so E2E
+   * tests can exercise discard, steal, build, dev card, trade and gameOver flows
+   * deterministically without clicking through 100+ random turns.
+   */
+  async fastForwardForTest(opts: {
+    target: 'discard' | 'mainWithResources' | 'nearWin' | 'gameOver';
+    maxSteps?: number;
+  }): Promise<{ reached: boolean; steps: number; phase: string }> {
+    await this.ensureLoaded();
+    const maxSteps = Math.min(opts.maxSteps ?? 1200, 4000);
+    let steps = 0;
+    let botSeed = (this.snap.roomSeed ^ 0x9e3779b9) >>> 0 || 12345;
+
+    const matchesTarget = (gs: GameState): boolean => {
+      if (opts.target === 'gameOver') return gs.phase === 'gameOver';
+      if (opts.target === 'discard') {
+        return (
+          gs.phase === 'discard' && Object.keys(gs.pendingDiscards).length > 0
+        );
+      }
+      if (opts.target === 'mainWithResources') {
+        if (gs.phase !== 'main') return false;
+        const active = gs.players[gs.activeSeat];
+        if (!active) return false;
+        const total =
+          active.resources.lumber +
+          active.resources.brick +
+          active.resources.wool +
+          active.resources.grain +
+          active.resources.ore;
+        return total >= 5;
+      }
+      if (opts.target === 'nearWin') {
+        if (gs.phase !== 'main') return false;
+        const active = gs.players[gs.activeSeat];
+        return Boolean(active && active.totalPoints >= 8);
+      }
+      return false;
+    };
+
+    while (
+      this.snap.stage === 'IN_PROGRESS' &&
+      this.snap.gameState &&
+      steps < maxSteps &&
+      !matchesTarget(this.snap.gameState)
+    ) {
+      const gs = this.snap.gameState;
+      let actorSeat = gs.activeSeat;
+      if (gs.phase === 'discard') {
+        const owed = Object.keys(gs.pendingDiscards).map(Number);
+        if (owed.length === 0) break;
+        actorSeat = owed[0]!;
+      }
+      const picked = pickRandomBotAction(gs, actorSeat, botSeed);
+      botSeed = picked.nextSeed;
+      if (!picked.action) break;
+      const res = applyAction(gs, picked.action);
+      if (!res.ok) break;
+      this.snap.gameState = res.state;
+      steps++;
+      if (res.state.phase === 'gameOver') {
+        await this.handleReachedGameOver();
+        break;
+      }
+    }
+
+    if (this.snap.stage === 'IN_PROGRESS' && this.snap.gameState) {
+      this.recomputeDeadlines(null, this.snap.gameState.turnNumber, 0);
+    }
+    await this.persist();
+    await this.syncAlarm();
+    await this.syncRegistry();
+    this.broadcastAll();
+
+    return {
+      reached: this.snap.gameState ? matchesTarget(this.snap.gameState) : false,
+      steps,
+      phase: this.snap.gameState?.phase ?? this.snap.stage,
+    };
+  }
+
   /** Exposed strictly for unit tests (never broadcast). */
   getSeedForTest(): number {
     return this.snap.roomSeed;
@@ -386,6 +491,7 @@ export class RoomHost {
   async onClose(conn: RoomConnection): Promise<void> {
     await this.ensureLoaded();
     this.rateBuckets.delete(conn.id);
+    this.chatRateBuckets.delete(conn.id);
     const meta = conn.getMeta();
     const memberId = meta?.memberId ?? null;
 
@@ -545,6 +651,9 @@ export class RoomHost {
         break;
       case 'SYNC':
         this.sendToConnection(conn);
+        break;
+      case 'CHAT':
+        await this.handleChat(conn, msg.text);
         break;
     }
   }
@@ -1123,6 +1232,9 @@ export class RoomHost {
     this.snap.mainDeadlineTurn = null;
     this.snap.expireAt = null;
     this.snap.notices = [];
+    if (isRematch) {
+      this.snap.chat = [];
+    }
 
     this.recomputeDeadlines(null, 0, 0);
 
@@ -1631,6 +1743,57 @@ export class RoomHost {
     await this.onRegistrySync(snapshot);
   }
 
+  private checkChatRateLimit(connId: string): boolean {
+    const nowMs = this.now();
+    const bucket = this.chatRateBuckets.get(connId) ?? [];
+    const recent = bucket.filter((ts) => nowMs - ts < CHAT_RATE_WINDOW_MS);
+    if (recent.length >= MAX_CHAT_MESSAGES_PER_WINDOW) {
+      this.chatRateBuckets.set(connId, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    this.chatRateBuckets.set(connId, recent);
+    return true;
+  }
+
+  private async handleChat(conn: RoomConnection, text: string): Promise<void> {
+    const member = this.getConnectionMember(conn);
+    if (!member) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SPECTATOR_CANNOT_CHAT',
+        error: 'Spectators cannot send chat messages.',
+      });
+      return;
+    }
+
+    if (!this.checkChatRateLimit(conn.id)) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'CHAT_RATE_LIMITED',
+        error: 'Too many chat messages. Please wait a few seconds.',
+      });
+      return;
+    }
+
+    const entry: RoomChatMessage = {
+      id: this.snap.nextChatId++,
+      at: this.now(),
+      seat: member.seat,
+      memberId: member.memberId,
+      name: member.name,
+      text,
+    };
+
+    this.snap.chat.push(entry);
+    if (this.snap.chat.length > MAX_CHAT_HISTORY) {
+      this.snap.chat = this.snap.chat.slice(-MAX_CHAT_HISTORY);
+    }
+
+    await this.persist();
+    this.broadcastAll();
+  }
+
   private pushNotice(seat: number | null, message: string): void {
     const notice: RoomSystemNotice = {
       id: this.snap.nextNoticeId++,
@@ -1694,6 +1857,7 @@ export class RoomHost {
       spectatorCount,
       members,
       notices: [...this.snap.notices],
+      chat: [...this.snap.chat],
     };
   }
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyResources,
+  MAX_CHAT_HISTORY,
+  MAX_WS_MESSAGE_BYTES,
   type ClientGameAction,
   type GameAction,
   type SeatColor,
@@ -12,7 +14,7 @@ import {
   isValidRoomCode,
   normalizeRoomCode,
 } from '../room-code.js';
-import { computeAnimationGraceMs } from '../room-host.js';
+import { computeAnimationGraceMs, RoomHost } from '../room-host.js';
 import { MockSocket, TestRoomHarness } from './test-helpers.js';
 
 const COLORS: readonly SeatColor[] = [
@@ -751,5 +753,93 @@ describe('RoomHost timers, animation grace, pause/resume, reconnect, autopilot, 
       });
       expect(active1.rejected.length).toBe(rejBefore + 1);
     }
+  });
+});
+
+describe('RoomHost chat (Section 9)', () => {
+  it('enforces length limits, control chars, spectator restriction, rate limit, reload persistence, cap 100, and rematch clearing', async () => {
+    expect(MAX_WS_MESSAGE_BYTES).toBe(8 * 1024);
+
+    const { harness: h, sockets } = await setupAndStart(3, 555);
+    const p1 = sockets[0]!;
+    const p2 = sockets[1]!;
+
+    // 1. Valid message trimmed and broadcast with seat/memberId/name/text
+    await h.send(p1, { type: 'CHAT', text: '  Hello table!  ' });
+    const chatAfter1 = p2.latestRoom!.chat;
+    expect(chatAfter1).toHaveLength(1);
+    expect(chatAfter1[0]!.text).toBe('Hello table!');
+    expect(chatAfter1[0]!.name).toBe('Player1');
+    expect(chatAfter1[0]!.seat).toBe(p1.latestYou!.seat);
+    expect(chatAfter1[0]!.memberId).toBe(p1.latestYou!.memberId);
+
+    // 2. Empty / whitespace / >200 chars / control chars rejected
+    const errCount0 = p1.errors.length;
+    await h.send(p1, { type: 'CHAT', text: '   ' });
+    await h.send(p1, { type: 'CHAT', text: 'a'.repeat(201) });
+    await h.send(p1, { type: 'CHAT', text: 'line1\nline2' });
+    await h.send(p1, { type: 'CHAT', text: 'bell\x07char' });
+    expect(p1.errors.length).toBe(errCount0 + 4);
+    expect(p1.errors.slice(-4).every((e) => e.code === 'INVALID_MESSAGE')).toBe(
+      true,
+    );
+
+    // Exactly 200 chars succeeds
+    const maxLenText = 'x'.repeat(200);
+    await h.send(p1, { type: 'CHAT', text: maxLenText });
+    expect(p2.latestRoom!.chat.at(-1)!.text).toBe(maxLenText);
+
+    // 3. Spectator cannot chat
+    const spec = await h.openSocket();
+    await h.send(spec, { type: 'HELLO', sessionToken: 'tok_spectator_chat' });
+    expect(spec.latestYou!.isSpectator).toBe(true);
+    await h.send(spec, { type: 'CHAT', text: 'Can I talk?' });
+    expect(spec.errors.at(-1)?.code).toBe('SPECTATOR_CANNOT_CHAT');
+
+    // 4. Rate limit: 5 per 10 seconds per connection (p1 already sent 2 in current window)
+    await h.send(p1, { type: 'CHAT', text: 'msg 3' });
+    await h.send(p1, { type: 'CHAT', text: 'msg 4' });
+    await h.send(p1, { type: 'CHAT', text: 'msg 5' });
+    const chatCountAt5 = p2.latestRoom!.chat.length;
+    expect(chatCountAt5).toBe(5);
+
+    // 6th within 10s fails with CHAT_RATE_LIMITED
+    await h.send(p1, { type: 'CHAT', text: 'msg 6 blocked' });
+    expect(p1.errors.at(-1)?.code).toBe('CHAT_RATE_LIMITED');
+    expect(p2.latestRoom!.chat.length).toBe(5);
+
+    // After 10s window elapses, chat works again
+    h.clock += 10_001;
+    await h.send(p1, { type: 'CHAT', text: 'msg 6 allowed' });
+    expect(p2.latestRoom!.chat.length).toBe(6);
+
+    // 5. History capped at 100 and survives DO hibernation/reload
+    for (let i = 0; i < 105; i++) {
+      h.clock += 2_500;
+      await h.send(p2, { type: 'CHAT', text: `bulk-${i}` });
+    }
+    expect(p1.latestRoom!.chat.length).toBe(MAX_CHAT_HISTORY);
+    expect(p1.latestRoom!.chat.at(-1)!.text).toBe('bulk-104');
+
+    // Reload a fresh RoomHost against the same persisted storage
+    const reloaded = new RoomHost({
+      roomCode: 'CATANX',
+      storage: h.storage,
+      getConnections: () => [],
+      now: () => h.clock,
+    });
+    await reloaded.ensureLoaded();
+    const reloadedRoom = reloaded.getPublicRoomInfoForTest();
+    expect(reloadedRoom.chat.length).toBe(MAX_CHAT_HISTORY);
+    expect(reloadedRoom.chat.at(-1)!.text).toBe('bulk-104');
+
+    // 6. Cleared on Rematch
+    await h.send(p1, { type: 'END_GAME' });
+    expect(p1.latestRoom!.stage).toBe('ENDED_BY_HOST');
+    // Chat still visible on end screen before rematch
+    expect(p1.latestRoom!.chat.length).toBe(MAX_CHAT_HISTORY);
+    await h.send(p1, { type: 'REMATCH' });
+    expect(p1.latestRoom!.stage).toBe('IN_PROGRESS');
+    expect(p1.latestRoom!.chat).toEqual([]);
   });
 });

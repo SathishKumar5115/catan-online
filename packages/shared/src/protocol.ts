@@ -18,6 +18,25 @@ import type { PlayerView } from './types.js';
 export const MAX_WS_MESSAGE_BYTES = 8 * 1024; // 8 KB
 export const MAX_ROOM_MEMBERS = 6;
 export const MIN_ROOM_MEMBERS = 3;
+export const MAX_CHAT_TEXT_LENGTH = 200;
+export const MAX_CHAT_HISTORY = 100;
+
+export const ChatTextSchema = z
+  .string()
+  .transform((s) => s.trim())
+  .pipe(
+    z
+      .string()
+      .min(1, 'Chat message cannot be empty.')
+      .max(
+        MAX_CHAT_TEXT_LENGTH,
+        `Chat message must be at most ${MAX_CHAT_TEXT_LENGTH} characters.`,
+      )
+      .refine(
+        (s) => !/[\x00-\x1F\x7F]/.test(s),
+        'Chat message cannot contain control characters.',
+      ),
+  );
 
 export const FiveSixRuleSchema = z.enum(['paired', 'specialBuild']);
 export const TurnTimerSchema = z.union([
@@ -251,6 +270,10 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('PING'),
     ts: z.number().finite().optional(),
   }),
+  z.object({
+    type: z.literal('CHAT'),
+    text: ChatTextSchema,
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -283,6 +306,15 @@ export interface RoomSystemNotice {
   readonly message: string;
 }
 
+export interface RoomChatMessage {
+  readonly id: number;
+  readonly at: number;
+  readonly seat: number | null;
+  readonly memberId: string;
+  readonly name: string;
+  readonly text: string;
+}
+
 export interface PublicRoomInfo {
   readonly roomCode: string;
   readonly stage: RoomStage;
@@ -294,6 +326,7 @@ export interface PublicRoomInfo {
   readonly spectatorCount: number;
   readonly members: readonly PublicRoomMember[];
   readonly notices: readonly RoomSystemNotice[];
+  readonly chat: readonly RoomChatMessage[];
 }
 
 export interface ViewerIdentity {

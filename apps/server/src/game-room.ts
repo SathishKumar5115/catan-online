@@ -104,6 +104,33 @@ export class GameRoom extends Server<Env> {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (
+      this.env.ENABLE_TEST_CONTROLS === '1' &&
+      request.method === 'POST' &&
+      url.pathname.endsWith('/internal/test-seed')
+    ) {
+      const body = (await request.json()) as { seed?: number };
+      if (typeof body.seed === 'number' && Number.isFinite(body.seed)) {
+        await this.getHost().setTestSeed(body.seed);
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (
+      this.env.ENABLE_TEST_CONTROLS === '1' &&
+      request.method === 'POST' &&
+      url.pathname.endsWith('/internal/test-fast-forward')
+    ) {
+      const body = (await request.json()) as {
+        target: 'discard' | 'mainWithResources' | 'nearWin' | 'gameOver';
+        maxSteps?: number;
+      };
+      const result = await this.getHost().fastForwardForTest(body);
+      return new Response(JSON.stringify(result), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     return new Response(JSON.stringify({ error: 'Not found' }), {
       status: 404,
       headers: { 'Content-Type': 'application/json' },
