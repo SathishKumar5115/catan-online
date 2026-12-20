@@ -5,7 +5,12 @@ import {
   legalActions,
   nextInt,
   pickRandomBotAction,
+  projectSandboxState,
   projectStateForPlayer,
+  sandboxForceNextRoll,
+  sandboxGiveDevCard,
+  sandboxGrant,
+  sandboxMoveRobber,
   shuffle,
 } from '@catan/engine';
 import {
@@ -15,20 +20,24 @@ import {
   MAX_ROOM_MEMBERS,
   MAX_WS_MESSAGE_BYTES,
   MIN_ROOM_MEMBERS,
+  SEAT_COLORS,
   normalizeRoomSettings,
   type AdminRoomPlayerInfo,
   type ClientGameAction,
+  type DevCardType,
   type GameAction,
   type GameEventPayload,
   type GameState,
   type PublicRoomInfo,
   type PublicRoomMember,
+  type Resource,
   type RoomChatMessage,
   type RoomDeadlineInfo,
   type RoomRegistryStatus,
   type RoomSettings,
   type RoomStage,
   type RoomSystemNotice,
+  type SandboxJumpTarget,
   type SeatColor,
   type SeatDeadlineInfo,
   type ServerMessage,
@@ -60,6 +69,9 @@ export interface ConnectionMeta {
   accountId?: string | null;
   accountDisplayName?: string | null;
   accountPreferredColor?: SeatColor | null;
+  /** Sandbox-only per-connection active seat & see-all toggle */
+  sandboxSeat?: number | null;
+  sandboxSeeAll?: boolean;
 }
 
 export interface RoomConnection {
@@ -83,6 +95,7 @@ interface StoredMember {
   sessionToken: string | null;
   rejoinCode: string;
   accountId: string | null;
+  isDummy?: boolean;
 }
 
 interface SeatDeadlineEntry {
@@ -112,6 +125,12 @@ interface StoredRoomSnapshot {
   nextNoticeId: number;
   chat: RoomChatMessage[];
   nextChatId: number;
+  /** Sandbox-only room metadata (stored in Durable Object storage only, no D1 migration) */
+  sandbox?: boolean;
+  ownerAccountId?: string | null;
+  ownerSessionToken?: string | null;
+  keepLobbyOrder?: boolean;
+  lastGameSeed?: number | null;
 }
 
 export interface RoomHostOptions {
@@ -122,6 +141,8 @@ export interface RoomHostOptions {
   /** Optional deterministic seed for tests (production uses crypto.getRandomValues) */
   readonly seed?: number;
   readonly requireCreated?: boolean;
+  /** True only in local dev when ENABLE_TEST_CONTROLS === '1' */
+  readonly allowDevSandbox?: boolean;
   readonly emptyLobbyExpireMs?: number;
   readonly emptyGameExpireMs?: number;
   readonly gameOverExpireMs?: number;
@@ -240,6 +261,7 @@ export class RoomHost {
   private readonly now: () => number;
   private readonly deterministicSeed?: number;
   private readonly requireCreated: boolean;
+  private readonly allowDevSandbox: boolean;
   private readonly emptyLobbyExpireMs: number;
   private readonly emptyGameExpireMs: number;
   private readonly gameOverExpireMs: number;
@@ -260,6 +282,7 @@ export class RoomHost {
     this.now = options.now ?? (() => Date.now());
     this.deterministicSeed = options.seed;
     this.requireCreated = options.requireCreated ?? false;
+    this.allowDevSandbox = options.allowDevSandbox ?? false;
     this.emptyLobbyExpireMs =
       options.emptyLobbyExpireMs ?? DEFAULT_EMPTY_LOBBY_EXPIRE_MS;
     this.emptyGameExpireMs =
@@ -318,7 +341,11 @@ export class RoomHost {
   }
 
   /** Marks a newly provisioned room as officially created (via POST /api/rooms). */
-  async markCreated(): Promise<void> {
+  async markCreated(opts?: {
+    sandbox?: boolean;
+    ownerAccountId?: string | null;
+    ownerSessionToken?: string | null;
+  }): Promise<void> {
     await this.ensureLoaded();
     const nowMs = this.now();
     this.snap.created = true;
@@ -326,9 +353,61 @@ export class RoomHost {
     this.snap.lastActivityAt = nowMs;
     this.snap.allDisconnectedSince = nowMs;
     this.snap.expireAt = nowMs + this.emptyLobbyExpireMs;
+    if (opts?.sandbox) {
+      this.snap.sandbox = true;
+      this.snap.ownerAccountId = opts.ownerAccountId ?? null;
+      this.snap.ownerSessionToken = opts.ownerSessionToken ?? null;
+      this.snap.keepLobbyOrder = false;
+      this.snap.settings = {
+        ...DEFAULT_ROOM_SETTINGS,
+        turnTimer: null,
+      };
+    }
     await this.persist();
     await this.syncAlarm();
     await this.syncRegistry();
+  }
+
+  private isSandboxRoom(): boolean {
+    return this.snap.sandbox === true;
+  }
+
+  private isAuthorizedSandboxOwner(conn: RoomConnection): boolean {
+    if (!this.isSandboxRoom()) return false;
+    const meta = conn.getMeta();
+    if (this.snap.ownerAccountId) {
+      return Boolean(
+        meta?.accountId && meta.accountId === this.snap.ownerAccountId,
+      );
+    }
+    if (!this.allowDevSandbox) return false;
+    if (this.snap.ownerSessionToken) {
+      return Boolean(
+        meta?.sessionToken &&
+          meta.sessionToken === this.snap.ownerSessionToken,
+      );
+    }
+    return true;
+  }
+
+  private requireSandboxOwner(conn: RoomConnection): boolean {
+    if (!this.isSandboxRoom()) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SANDBOX_ONLY',
+        error: 'Sandbox commands are not allowed in normal rooms.',
+      });
+      return false;
+    }
+    if (!this.isAuthorizedSandboxOwner(conn)) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SANDBOX_OWNER_ONLY',
+        error: 'Only the sandbox owner can use sandbox controls.',
+      });
+      return false;
+    }
+    return true;
   }
 
   /** Admin action: forcibly close a stuck room, disconnect all clients, and free locks. */
@@ -538,6 +617,28 @@ export class RoomHost {
     }
 
     const existingMeta = conn.getMeta();
+    if (this.isSandboxRoom()) {
+      if (this.snap.ownerAccountId) {
+        if (existingMeta?.accountId !== this.snap.ownerAccountId) {
+          sendMsg(conn, {
+            type: 'ERROR',
+            code: 'SANDBOX_PRIVATE',
+            error: 'This is a private test table',
+          });
+          conn.close(4003, 'This is a private test table');
+          return;
+        }
+      } else if (!this.allowDevSandbox) {
+        sendMsg(conn, {
+          type: 'ERROR',
+          code: 'SANDBOX_PRIVATE',
+          error: 'This is a private test table',
+        });
+        conn.close(4003, 'This is a private test table');
+        return;
+      }
+    }
+
     conn.setMeta({
       memberId: existingMeta?.memberId ?? null,
       sessionToken: existingMeta?.sessionToken ?? null,
@@ -545,6 +646,8 @@ export class RoomHost {
       accountId: existingMeta?.accountId ?? null,
       accountDisplayName: existingMeta?.accountDisplayName ?? null,
       accountPreferredColor: existingMeta?.accountPreferredColor ?? null,
+      sandboxSeat: existingMeta?.sandboxSeat ?? null,
+      sandboxSeeAll: existingMeta?.sandboxSeeAll ?? false,
     });
 
     this.snap.allDisconnectedSince = null;
@@ -721,6 +824,50 @@ export class RoomHost {
       case 'CHAT':
         await this.handleChat(conn, msg.text);
         break;
+      case 'SANDBOX_ADD_DUMMY':
+        await this.handleSandboxAddDummy(conn, msg.name, msg.color);
+        break;
+      case 'SANDBOX_REMOVE_DUMMY':
+        await this.handleSandboxRemoveDummy(conn, msg.memberId);
+        break;
+      case 'SANDBOX_SET_KEEP_ORDER':
+        await this.handleSandboxSetKeepOrder(conn, msg.keepLobbyOrder);
+        break;
+      case 'SANDBOX_SET_SEAT':
+        this.handleSandboxSetSeat(conn, msg.seat);
+        break;
+      case 'SANDBOX_SET_SEE_ALL':
+        this.handleSandboxSetSeeAll(conn, msg.enabled);
+        break;
+      case 'SANDBOX_GRANT':
+        await this.handleSandboxGrant(
+          conn,
+          msg.seat,
+          msg.resource,
+          msg.delta,
+          Boolean(msg.bypassBank),
+        );
+        break;
+      case 'SANDBOX_GIVE_DEV_CARD':
+        await this.handleSandboxGiveDevCard(
+          conn,
+          msg.seat,
+          msg.cardType,
+          Boolean(msg.bypassBank),
+        );
+        break;
+      case 'SANDBOX_SET_NEXT_ROLL':
+        await this.handleSandboxSetNextRoll(conn, msg.dice);
+        break;
+      case 'SANDBOX_MOVE_ROBBER':
+        await this.handleSandboxMoveRobber(conn, msg.hexId);
+        break;
+      case 'SANDBOX_JUMP_TO':
+        await this.handleSandboxJumpTo(conn, msg.target);
+        break;
+      case 'SANDBOX_RESET':
+        await this.handleSandboxReset(conn, msg.sameBoard);
+        break;
     }
   }
 
@@ -825,6 +972,67 @@ export class RoomHost {
 
     const effectiveSession = sessionToken ?? meta.sessionToken ?? null;
     meta.sessionToken = effectiveSession;
+    conn.setMeta(meta);
+
+    if (this.isSandboxRoom()) {
+      if (!this.isAuthorizedSandboxOwner(conn)) {
+        sendMsg(conn, {
+          type: 'ERROR',
+          code: 'SANDBOX_PRIVATE',
+          error: 'This is a private test table',
+        });
+        conn.close(4003, 'This is a private test table');
+        return;
+      }
+
+      // Auto-seat the sandbox owner as Host on first connect to an empty lobby
+      if (this.snap.stage === 'LOBBY' && this.snap.members.length === 0) {
+        const ownerMember: StoredMember = {
+          memberId: generateMemberId(),
+          name: (meta.accountDisplayName || 'Admin').trim(),
+          color: meta.accountPreferredColor || 'red',
+          seat: null,
+          isHost: true,
+          ready: true,
+          connected: true,
+          autopilot: false,
+          pauseOffers: false,
+          sessionToken: effectiveSession,
+          rejoinCode: this.generateUniqueRejoinCode(),
+          accountId: meta.accountId ?? null,
+        };
+        this.snap.members.push(ownerMember);
+      }
+
+      const ownerHost =
+        this.snap.members.find((m) => m.isHost) ?? this.snap.members[0];
+      if (ownerHost) {
+        ownerHost.connected = true;
+        ownerHost.autopilot = false;
+        if (effectiveSession && !ownerHost.sessionToken) {
+          ownerHost.sessionToken = effectiveSession;
+        }
+        if (meta.accountId && !ownerHost.accountId) {
+          ownerHost.accountId = meta.accountId;
+        }
+        meta.memberId = ownerHost.memberId;
+        meta.isSpectator = false;
+        if (
+          this.snap.stage !== 'LOBBY' &&
+          this.snap.gameState &&
+          (meta.sandboxSeat === undefined || meta.sandboxSeat === null)
+        ) {
+          meta.sandboxSeat = ownerHost.seat ?? 0;
+        }
+        conn.setMeta(meta);
+      }
+
+      await this.persist();
+      await this.syncAlarm();
+      await this.syncRegistry();
+      this.broadcastAll();
+      return;
+    }
 
     // 1. Rejoin code lookup (highest priority, lets user reclaim from another device)
     let matched: StoredMember | undefined;
@@ -976,8 +1184,17 @@ export class RoomHost {
       return;
     }
 
-    // Active-seat lock across rooms
-    if (this.onCheckActiveRoom) {
+    if (this.isSandboxRoom() && !this.isAuthorizedSandboxOwner(conn)) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SANDBOX_PRIVATE',
+        error: 'This is a private test table',
+      });
+      return;
+    }
+
+    // Active-seat lock across rooms (skipped in sandbox rooms)
+    if (!this.isSandboxRoom() && this.onCheckActiveRoom) {
       const otherRoom = await this.onCheckActiveRoom({
         accountId: meta.accountId ?? null,
         sessionToken: meta.sessionToken ?? null,
@@ -1244,8 +1461,11 @@ export class RoomHost {
     await this.startNewMatch(true);
   }
 
-  private async startNewMatch(isRematch: boolean): Promise<void> {
-    if (isRematch) {
+  private async startNewMatch(
+    isRematch: boolean,
+    overrideGameSeed?: number,
+  ): Promise<void> {
+    if (isRematch && overrideGameSeed === undefined) {
       if (this.deterministicSeed !== undefined) {
         const next = nextInt(this.snap.roomSeed, 0x7fffffff);
         this.snap.roomSeed = next.nextSeed || 1337;
@@ -1254,18 +1474,44 @@ export class RoomHost {
       }
     }
 
-    // Shuffle members into seats 0..n-1 with the room's seeded RNG
-    const shuffled = shuffle(this.snap.members, this.snap.roomSeed);
-    this.snap.roomSeed = shuffled.nextSeed;
-    this.snap.members = shuffled.items.map((m, idx) => ({
-      ...m,
-      seat: idx,
-      autopilot: false,
-      pauseOffers: isRematch ? false : m.pauseOffers,
-    }));
+    let gameSeed: number;
+    if (overrideGameSeed !== undefined) {
+      // Restart same board: keep existing seat order and seed
+      this.snap.members = this.snap.members
+        .slice()
+        .sort((a, b) => (a.seat ?? 99) - (b.seat ?? 99))
+        .map((m, idx) => ({
+          ...m,
+          seat: idx,
+          autopilot: false,
+          pauseOffers: false,
+        }));
+      gameSeed = overrideGameSeed;
+    } else if (this.isSandboxRoom() && this.snap.keepLobbyOrder) {
+      const next = nextInt(this.snap.roomSeed, 0x7fffffff);
+      this.snap.roomSeed = next.nextSeed || 1337;
+      this.snap.members = this.snap.members.map((m, idx) => ({
+        ...m,
+        seat: idx,
+        autopilot: false,
+        pauseOffers: isRematch ? false : m.pauseOffers,
+      }));
+      gameSeed = this.snap.roomSeed;
+    } else {
+      // Shuffle members into seats 0..n-1 with the room's seeded RNG
+      const shuffled = shuffle(this.snap.members, this.snap.roomSeed);
+      this.snap.roomSeed = shuffled.nextSeed;
+      this.snap.members = shuffled.items.map((m, idx) => ({
+        ...m,
+        seat: idx,
+        autopilot: false,
+        pauseOffers: isRematch ? false : m.pauseOffers,
+      }));
+      gameSeed = shuffled.nextSeed;
+    }
 
     const seats = this.snap.members.length;
-    const gameSeed = shuffled.nextSeed;
+    this.snap.lastGameSeed = gameSeed;
     this.snap.gameState = createGame({
       seats,
       fiveSixRule: this.snap.settings.fiveSixRule,
@@ -1282,6 +1528,15 @@ export class RoomHost {
     this.snap.notices = [];
     if (isRematch) {
       this.snap.chat = [];
+    }
+
+    if (this.isSandboxRoom()) {
+      for (const conn of this.getConnections()) {
+        const meta = conn.getMeta();
+        if (meta && this.isAuthorizedSandboxOwner(conn)) {
+          conn.setMeta({ ...meta, sandboxSeat: 0 });
+        }
+      }
     }
 
     this.recomputeDeadlines(null, 0, 0);
@@ -1314,7 +1569,8 @@ export class RoomHost {
     }
 
     const member = this.getConnectionMember(conn);
-    if (!member || member.seat === null) {
+    const seat = this.getEffectiveSeat(conn, member);
+    if (!member || seat === null) {
       sendMsg(conn, {
         type: 'ACTION_REJECTED',
         error: 'Spectators cannot perform game actions.',
@@ -1323,8 +1579,7 @@ export class RoomHost {
       return;
     }
 
-    const seat = member.seat;
-    // Always overwrite seat from the connection; never trust client-supplied seat!
+    // Always overwrite seat from the connection (or owner's sandbox seat); never trust client-supplied seat!
     let engineAction: GameAction = {
       ...clientAction,
       seat,
@@ -1396,7 +1651,12 @@ export class RoomHost {
       });
       return;
     }
-    member.pauseOffers = paused;
+    const effectiveSeat = this.getEffectiveSeat(conn, member);
+    const target =
+      this.isSandboxRoom() && effectiveSeat !== null
+        ? (this.findMemberBySeat(effectiveSeat) ?? member)
+        : member;
+    target.pauseOffers = paused;
     await this.persist();
     this.broadcastAll();
   }
@@ -1501,7 +1761,7 @@ export class RoomHost {
       });
       return;
     }
-    if (enabled && target.connected) {
+    if (enabled && target.connected && !(this.isSandboxRoom() && target.isDummy)) {
       sendMsg(conn, {
         type: 'ERROR',
         code: 'SEAT_CONNECTED',
@@ -1566,7 +1826,12 @@ export class RoomHost {
     this.snap.pausedRemainingMs = null;
     this.snap.expireAt = this.now() + this.gameOverExpireMs;
 
-    if (!this.snap.statsRecorded && this.onGameOver && gs.winner !== null) {
+    if (
+      !this.isSandboxRoom() &&
+      !this.snap.statsRecorded &&
+      this.onGameOver &&
+      gs.winner !== null
+    ) {
       this.snap.statsRecorded = true;
       const nowMs = this.now();
       const durationMs =
@@ -1667,6 +1932,7 @@ export class RoomHost {
     for (let seat = 0; seat < gs.config.seats; seat++) {
       if (defaultActionFor(gs, seat) === null) continue;
       const member = this.findMemberBySeat(seat);
+      if (this.isSandboxRoom() && member?.isDummy) continue;
       const isDisconnected = member ? !member.connected : false;
       const prevEntry = prevDeadlines[seat];
 
@@ -1726,6 +1992,10 @@ export class RoomHost {
         continue;
       }
       const member = this.findMemberBySeat(seat);
+      if (this.isSandboxRoom() && member?.isDummy) {
+        delete nextDeadlines[seat];
+        continue;
+      }
       const isDisconnected = member ? !member.connected : false;
 
       if (baseMs === null) {
@@ -1789,6 +2059,7 @@ export class RoomHost {
       players,
       lastActivityAt: this.snap.lastActivityAt,
       members,
+      ...(this.isSandboxRoom() ? { sandbox: true } : {}),
     };
     await this.onRegistrySync(snapshot);
   }
@@ -1894,6 +2165,7 @@ export class RoomHost {
       autopilot: m.autopilot,
       pauseOffers: m.pauseOffers,
       isLoggedIn: m.accountId !== null,
+      ...(m.isDummy ? { isDummy: true } : {}),
     }));
 
     return {
@@ -1908,6 +2180,12 @@ export class RoomHost {
       members,
       notices: [...this.snap.notices],
       chat: [...this.snap.chat],
+      ...(this.isSandboxRoom()
+        ? {
+            isSandbox: true,
+            keepLobbyOrder: Boolean(this.snap.keepLobbyOrder),
+          }
+        : {}),
     };
   }
 
@@ -1945,15 +2223,38 @@ export class RoomHost {
     };
   }
 
+  private getEffectiveSeat(
+    conn: RoomConnection,
+    member: StoredMember | undefined,
+  ): number | null {
+    if (!member) return null;
+    if (this.isSandboxRoom() && this.isAuthorizedSandboxOwner(conn)) {
+      const chosen = conn.getMeta()?.sandboxSeat;
+      if (
+        typeof chosen === 'number' &&
+        this.snap.gameState &&
+        chosen >= 0 &&
+        chosen < this.snap.gameState.config.seats
+      ) {
+        return chosen;
+      }
+      return member.seat;
+    }
+    return member.seat;
+  }
+
   private buildViewerIdentity(conn: RoomConnection): ViewerIdentity {
     const member = this.getConnectionMember(conn);
+    const isSandboxOwner =
+      this.isSandboxRoom() && this.isAuthorizedSandboxOwner(conn);
     if (member) {
       return {
         memberId: member.memberId,
-        seat: member.seat,
+        seat: this.getEffectiveSeat(conn, member),
         isHost: member.isHost,
         isSpectator: false,
         rejoinCode: member.rejoinCode,
+        ...(isSandboxOwner ? { isSandboxOwner: true } : {}),
       };
     }
     return {
@@ -1997,6 +2298,325 @@ export class RoomHost {
       you,
       deadline,
     });
+
+    if (
+      this.isSandboxRoom() &&
+      this.isAuthorizedSandboxOwner(conn) &&
+      conn.getMeta()?.sandboxSeeAll === true
+    ) {
+      sendMsg(conn, {
+        type: 'SANDBOX_STATE',
+        sandboxState: projectSandboxState(this.snap.gameState),
+      });
+    }
+  }
+
+  // ---- Sandbox-only handlers (strictly refused in normal rooms & from non-owners) ----
+
+  private async handleSandboxAddDummy(
+    conn: RoomConnection,
+    explicitName?: string,
+    explicitColor?: SeatColor,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'LOBBY') {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'LOBBY_ONLY',
+        error: 'Test players can only be added in the lobby.',
+      });
+      return;
+    }
+    if (this.snap.members.length >= MAX_ROOM_MEMBERS) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'ROOM_FULL',
+        error: `Room already has ${MAX_ROOM_MEMBERS} members.`,
+      });
+      return;
+    }
+
+    const usedColors = new Set(this.snap.members.map((m) => m.color));
+    const color =
+      explicitColor && !usedColors.has(explicitColor)
+        ? explicitColor
+        : SEAT_COLORS.find((c) => !usedColors.has(c));
+    if (!color) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'ROOM_FULL',
+        error: 'No free colours left.',
+      });
+      return;
+    }
+
+    const usedNames = new Set(
+      this.snap.members.map((m) => m.name.toLowerCase()),
+    );
+    let name = explicitName?.trim() || '';
+    if (!name) {
+      let n = 2;
+      while (usedNames.has(`test ${n}`)) n++;
+      name = `Test ${n}`;
+    }
+
+    const dummy: StoredMember = {
+      memberId: generateMemberId(),
+      name,
+      color,
+      seat: null,
+      isHost: false,
+      ready: true,
+      connected: true,
+      autopilot: false,
+      pauseOffers: false,
+      sessionToken: null,
+      rejoinCode: this.generateUniqueRejoinCode(),
+      accountId: null,
+      isDummy: true,
+    };
+    this.snap.members.push(dummy);
+    await this.persist();
+    await this.syncRegistry();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxRemoveDummy(
+    conn: RoomConnection,
+    memberId: string,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'LOBBY') {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'LOBBY_ONLY',
+        error: 'Test players can only be removed in the lobby.',
+      });
+      return;
+    }
+    const target = this.findMemberById(memberId);
+    if (!target || !target.isDummy) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'INVALID_TARGET',
+        error: 'Only test players can be removed with this control.',
+      });
+      return;
+    }
+    this.snap.members = this.snap.members.filter(
+      (m) => m.memberId !== memberId,
+    );
+    await this.persist();
+    await this.syncRegistry();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxSetKeepOrder(
+    conn: RoomConnection,
+    keepLobbyOrder: boolean,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'LOBBY') {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SETTINGS_LOCKED',
+        error: 'Lobby order can only be changed before starting.',
+      });
+      return;
+    }
+    this.snap.keepLobbyOrder = keepLobbyOrder;
+    await this.persist();
+    this.broadcastAll();
+  }
+
+  private handleSandboxSetSeat(conn: RoomConnection, seat: number): void {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (!this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game has not started yet.',
+      });
+      return;
+    }
+    if (seat < 0 || seat >= this.snap.gameState.config.seats) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'INVALID_SEAT',
+        error: `Seat ${seat} does not exist in this game.`,
+      });
+      return;
+    }
+    const meta = conn.getMeta();
+    if (meta) {
+      conn.setMeta({ ...meta, sandboxSeat: seat });
+    }
+    this.sendToConnection(conn);
+  }
+
+  private handleSandboxSetSeeAll(conn: RoomConnection, enabled: boolean): void {
+    if (!this.requireSandboxOwner(conn)) return;
+    const meta = conn.getMeta();
+    if (meta) {
+      conn.setMeta({ ...meta, sandboxSeeAll: enabled });
+    }
+    if (enabled && this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'SANDBOX_STATE',
+        sandboxState: projectSandboxState(this.snap.gameState),
+      });
+    }
+  }
+
+  private async handleSandboxGrant(
+    conn: RoomConnection,
+    seat: number,
+    resource: Resource,
+    delta: number,
+    bypassBank: boolean,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'IN_PROGRESS' || !this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game is not in progress.',
+      });
+      return;
+    }
+    const res = sandboxGrant(
+      this.snap.gameState,
+      seat,
+      resource,
+      delta,
+      bypassBank,
+    );
+    if (!res.ok) {
+      sendMsg(conn, { type: 'ERROR', code: 'SANDBOX_ERROR', error: res.error });
+      return;
+    }
+    this.snap.gameState = res.state;
+    await this.persist();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxGiveDevCard(
+    conn: RoomConnection,
+    seat: number,
+    cardType: DevCardType,
+    bypassBank: boolean,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'IN_PROGRESS' || !this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game is not in progress.',
+      });
+      return;
+    }
+    const res = sandboxGiveDevCard(
+      this.snap.gameState,
+      seat,
+      cardType,
+      bypassBank,
+    );
+    if (!res.ok) {
+      sendMsg(conn, { type: 'ERROR', code: 'SANDBOX_ERROR', error: res.error });
+      return;
+    }
+    this.snap.gameState = res.state;
+    await this.persist();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxSetNextRoll(
+    conn: RoomConnection,
+    dice: readonly [number, number] | null,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'IN_PROGRESS' || !this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game is not in progress.',
+      });
+      return;
+    }
+    const res = sandboxForceNextRoll(this.snap.gameState, dice);
+    if (!res.ok) {
+      sendMsg(conn, { type: 'ERROR', code: 'SANDBOX_ERROR', error: res.error });
+      return;
+    }
+    this.snap.gameState = res.state;
+    await this.persist();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxMoveRobber(
+    conn: RoomConnection,
+    hexId: string,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'IN_PROGRESS' || !this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game is not in progress.',
+      });
+      return;
+    }
+    const res = sandboxMoveRobber(this.snap.gameState, hexId);
+    if (!res.ok) {
+      sendMsg(conn, { type: 'ERROR', code: 'SANDBOX_ERROR', error: res.error });
+      return;
+    }
+    this.snap.gameState = res.state;
+    await this.persist();
+    this.broadcastAll();
+  }
+
+  private async handleSandboxJumpTo(
+    conn: RoomConnection,
+    target: SandboxJumpTarget,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.stage !== 'IN_PROGRESS' || !this.snap.gameState) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_IN_PROGRESS',
+        error: 'Game is not in progress.',
+      });
+      return;
+    }
+    const result = await this.fastForwardForTest({ target, maxSteps: 2500 });
+    if (!result.reached) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'SANDBOX_JUMP_NOT_REACHED',
+        error: `Could not reach "${target}" within ${result.steps} steps (now in ${result.phase}).`,
+      });
+    }
+  }
+
+  private async handleSandboxReset(
+    conn: RoomConnection,
+    sameBoard: boolean,
+  ): Promise<void> {
+    if (!this.requireSandboxOwner(conn)) return;
+    if (this.snap.members.length < MIN_ROOM_MEMBERS) {
+      sendMsg(conn, {
+        type: 'ERROR',
+        code: 'NOT_ENOUGH_PLAYERS',
+        error: `Need at least ${MIN_ROOM_MEMBERS} players to reset.`,
+      });
+      return;
+    }
+    if (sameBoard && this.snap.lastGameSeed != null) {
+      await this.startNewMatch(true, this.snap.lastGameSeed);
+    } else {
+      await this.startNewMatch(true);
+    }
   }
 
   private broadcastAll(): void {

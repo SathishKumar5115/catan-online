@@ -52,6 +52,7 @@ export class GameRoom extends Server<Env> {
         roomCode: this.name.toUpperCase(),
         storage,
         requireCreated: Boolean(this.env.DB),
+        allowDevSandbox: this.env.ENABLE_TEST_CONTROLS === '1',
         getConnections: () =>
           Array.from(this.getConnections<ConnectionMeta | null>()).map(
             wrapConnection,
@@ -83,7 +84,20 @@ export class GameRoom extends Server<Env> {
   async onRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname.endsWith('/internal/init')) {
-      await this.getHost().markCreated();
+      let initOpts: {
+        sandbox?: boolean;
+        ownerAccountId?: string | null;
+        ownerSessionToken?: string | null;
+      } = {};
+      try {
+        const text = await request.text();
+        if (text.trim().length > 0) {
+          initOpts = JSON.parse(text) as typeof initOpts;
+        }
+      } catch {
+        // default normal room
+      }
+      await this.getHost().markCreated(initOpts);
       return new Response(JSON.stringify({ ok: true }), {
         headers: { 'Content-Type': 'application/json' },
       });

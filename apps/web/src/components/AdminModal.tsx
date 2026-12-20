@@ -118,6 +118,11 @@ export function AdminModal({ onClose }: AdminModalProps) {
                   <div>
                     <div className="font-mono font-extrabold text-slate-900">
                       {r.roomCode}{' '}
+                      {r.sandbox && (
+                        <span className="mr-1 rounded bg-amber-200 px-1.5 py-0.5 font-sans text-[10px] font-extrabold uppercase text-amber-900">
+                          sandbox
+                        </span>
+                      )}
                       <span className="font-sans font-semibold text-slate-500">
                         ({r.status}, {r.playerCount} players, turn {r.turnNumber})
                       </span>

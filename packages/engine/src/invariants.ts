@@ -28,7 +28,7 @@ export function assertGameInvariants(state: GameState): void {
       }
       total += amt;
     }
-    if (total !== spec.bankPerResource) {
+    if (!state.sandboxBankBypassed && total !== spec.bankPerResource) {
       throw new Error(
         `Resource conservation violated for ${res}: total=${total}, expected=${spec.bankPerResource}`,
       );
@@ -60,7 +60,7 @@ export function assertGameInvariants(state: GameState): void {
     }
   }
   const actualDevTotal = state.devDeck.length + heldDev + playedDev;
-  if (actualDevTotal !== expectedDevTotal) {
+  if (!state.sandboxBankBypassed && actualDevTotal !== expectedDevTotal) {
     throw new Error(
       `Dev card conservation violated: deck=${state.devDeck.length} + held=${heldDev} + played=${playedDev} != ${expectedDevTotal}`,
     );
@@ -130,6 +130,10 @@ export function assertViewZeroLeak(
 
   if ('rngSeed' in raw) throw new Error('Leaked rngSeed in projection');
   if ('devDeck' in raw) throw new Error('Leaked devDeck in projection');
+  if ('forcedNextRoll' in raw) throw new Error('Leaked forcedNextRoll in projection');
+  if ('sandboxBankBypassed' in raw) {
+    throw new Error('Leaked sandboxBankBypassed in projection');
+  }
   const cfg = view.config as unknown as Record<string, unknown>;
   if ('seed' in cfg) throw new Error('Leaked config.seed in projection');
 

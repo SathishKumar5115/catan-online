@@ -10,4 +10,5 @@ export * from './legal.js';
 export * from './reducer.js';
 export * from './view.js';
 export * from './invariants.js';
+export * from './sandbox.js';
 export * from './bots/random.js';

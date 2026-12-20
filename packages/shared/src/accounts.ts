@@ -201,6 +201,8 @@ export interface AdminRoomInfo {
   readonly players: readonly AdminRoomPlayerInfo[];
   readonly createdAt: number;
   readonly lastActivityAt: number;
+  /** True for admin-only sandbox test tables (shown with a sandbox tag in the admin list only). */
+  readonly sandbox?: boolean;
 }
 
 export interface RoomStatusResponse {

@@ -58,13 +58,27 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export async function fetchCurrentUser(): Promise<AuthUser | null> {
+export async function fetchCurrentSession(): Promise<{
+  user: AuthUser | null;
+  canSandbox: boolean;
+}> {
   try {
-    const data = await requestJson<{ user: AuthUser | null }>('/api/auth/me');
-    return data.user;
+    const data = await requestJson<{
+      user: AuthUser | null;
+      canSandbox?: boolean;
+    }>('/api/auth/me');
+    return {
+      user: data.user,
+      canSandbox: Boolean(data.canSandbox || data.user?.isAdmin),
+    };
   } catch {
-    return null;
+    return { user: null, canSandbox: false };
   }
+}
+
+export async function fetchCurrentUser(): Promise<AuthUser | null> {
+  const res = await fetchCurrentSession();
+  return res.user;
 }
 
 export async function signupAccount(
@@ -168,10 +182,12 @@ export async function fetchRoomStatus(
 
 export async function createRoomOnServer(
   sessionToken: string,
+  opts?: { sandbox?: boolean },
 ): Promise<string> {
   const data = await requestJson<{ roomCode: string }>('/api/rooms', {
     method: 'POST',
     headers: { 'X-Session-Token': sessionToken },
+    ...(opts?.sandbox ? { body: JSON.stringify({ sandbox: true }) } : {}),
   });
   return data.roomCode;
 }

@@ -23,14 +23,22 @@ import {
 } from './room-code.js';
 import { RoomRegistryService } from './room-registry.js';
 
+export interface RoomInitOptions {
+  readonly sandbox?: boolean;
+  readonly ownerAccountId?: string | null;
+  readonly ownerSessionToken?: string | null;
+}
+
 export interface ApiEnv {
   /** Shared Night of the Ninja accounts D1 database (reads/writes users, sessions, login_rate_limits only). */
   ACCOUNTS?: D1LikeDatabase;
   /** Catan-only D1 database (catan_profiles, catan_matches, catan_match_players, catan_player_stats, active_rooms, active_room_members). */
   DB?: D1LikeDatabase;
   ADMIN_USERNAME?: string;
+  /** Local dev / E2E test-only flag (never set in production). */
+  ENABLE_TEST_CONTROLS?: string;
   /** Optional Durable Object hook to initialize a newly created room */
-  onInitRoom?: (roomCode: string) => Promise<void>;
+  onInitRoom?: (roomCode: string, init?: RoomInitOptions) => Promise<void>;
   /** Optional Durable Object hook to forcibly close a room (admin action) */
   onCloseRoom?: (roomCode: string, reason?: string) => Promise<void>;
 }
@@ -159,26 +167,96 @@ export async function handleApiRequest(
     const statusInfo = await registry.getRoomStatus(code);
     const authToken = getSessionTokenFromRequest(request);
     const account = accounts ? await accounts.getSessionAccount(authToken) : null;
+    if (
+      statusInfo.isSandbox &&
+      !account?.isAdmin &&
+      env.ENABLE_TEST_CONTROLS !== '1'
+    ) {
+      return jsonResponse({
+        exists: false,
+        roomCode: code,
+        status: 'NOT_FOUND',
+        maxPlayers: MAX_ROOM_MEMBERS,
+      });
+    }
+    const { isSandbox: _hidden, ...publicStatus } = statusInfo;
     const browserToken = getBrowserSessionHeader(request);
     const activeRoomCode = await registry.findActiveRoomForMember({
       accountId: account?.id ?? null,
       sessionToken: browserToken,
     });
     return jsonResponse({
-      ...statusInfo,
+      ...publicStatus,
       activeRoomCode:
         activeRoomCode && activeRoomCode !== code ? activeRoomCode : null,
     });
   }
 
-  // POST /api/rooms -> create a new 6-character room (works even if ACCOUNTS is missing)
+  // POST /api/rooms -> create a new 6-character room (or admin-only sandbox room)
   if (path === '/api/rooms' && request.method === 'POST') {
+    let wantSandbox = false;
+    try {
+      const text = await request.text();
+      if (text.trim().length > 0) {
+        const parsedBody = JSON.parse(text) as unknown;
+        if (
+          parsedBody &&
+          typeof parsedBody === 'object' &&
+          (parsedBody as Record<string, unknown>)['sandbox'] === true
+        ) {
+          wantSandbox = true;
+        }
+      }
+    } catch {
+      // Ignore empty or non-JSON body for normal room creation
+    }
+
+    const authToken = getSessionTokenFromRequest(request);
+    const account = accounts
+      ? await accounts.getSessionAccount(authToken)
+      : null;
+    const browserToken = getBrowserSessionHeader(request);
+    const isDevSandbox = env.ENABLE_TEST_CONTROLS === '1';
+
+    if (wantSandbox) {
+      if (!account?.isAdmin && !isDevSandbox) {
+        return jsonResponse(
+          {
+            code: 'SANDBOX_ADMIN_ONLY',
+            error: 'Only the admin account can create a sandbox room.',
+          },
+          403,
+        );
+      }
+
+      let roomCode = generateRoomCode();
+      if (registry) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const existing = await registry.getRoomStatus(roomCode);
+          if (
+            !existing.exists ||
+            existing.status === 'CLOSED' ||
+            existing.status === 'EXPIRED'
+          ) {
+            break;
+          }
+          roomCode = generateRoomCode();
+        }
+        await registry.createRoom(roomCode, { sandbox: true });
+      }
+
+      if (env.onInitRoom) {
+        await env.onInitRoom(roomCode, {
+          sandbox: true,
+          ownerAccountId: account?.id ?? null,
+          ownerSessionToken: !account && isDevSandbox ? browserToken : null,
+        });
+      }
+
+      return jsonResponse({ roomCode, sandbox: true }, 201);
+    }
+
     if (registry) {
-      const authToken = getSessionTokenFromRequest(request);
-      const account = accounts
-        ? await accounts.getSessionAccount(authToken)
-        : null;
-      const browserToken = getBrowserSessionHeader(request);
       const activeRoomCode = await registry.findActiveRoomForMember({
         accountId: account?.id ?? null,
         sessionToken: browserToken,
@@ -232,16 +310,17 @@ export async function handleApiRequest(
     return jsonResponse(leaderboard);
   }
 
-  // GET /api/auth/me (returns { user: null } gracefully when ACCOUNTS is unconfigured)
+  // GET /api/auth/me (returns { user: null, canSandbox } gracefully when ACCOUNTS is unconfigured)
   if (path === '/api/auth/me' && request.method === 'GET') {
+    const devSandbox = env.ENABLE_TEST_CONTROLS === '1';
     if (!accounts) {
-      return jsonResponse({ user: null });
+      return jsonResponse({ user: null, canSandbox: devSandbox });
     }
     const token = getSessionTokenFromRequest(request);
     const account = await accounts.getSessionAccount(token);
-    if (!account) return jsonResponse({ user: null });
+    if (!account) return jsonResponse({ user: null, canSandbox: devSandbox });
     const user = await hydrateAuthUser(account, profiles);
-    return jsonResponse({ user });
+    return jsonResponse({ user, canSandbox: Boolean(user.isAdmin || devSandbox) });
   }
 
   if (!accounts) {

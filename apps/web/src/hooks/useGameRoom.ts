@@ -3,10 +3,14 @@ import PartySocket from 'partysocket';
 import type {
   ClientGameAction,
   ClientMessage,
+  DevCardType,
   LegalActionsResult,
   PlayerView,
   PublicRoomInfo,
+  Resource,
   RoomDeadlineInfo,
+  SandboxJumpTarget,
+  SandboxStateSnapshot,
   SeatColor,
   ServerMessage,
   UpdateRoomSettings,
@@ -28,6 +32,7 @@ export interface UseGameRoomResult {
   view: PlayerView | null;
   legal: LegalActionsResult | null;
   deadline: RoomDeadlineInfo | null;
+  sandboxState: SandboxStateSnapshot | null;
   status: ConnectionStatus;
   clockOffsetMs: number;
   actionPending: boolean;
@@ -53,6 +58,27 @@ export interface UseGameRoomResult {
   sendChat: (text: string) => boolean;
   claimRejoinCode: (code: string) => void;
   clearToast: () => void;
+  // Sandbox-only helpers (server rejects in normal rooms or from non-owners)
+  sandboxAddDummy: () => void;
+  sandboxRemoveDummy: (memberId: string) => void;
+  sandboxSetKeepOrder: (keepLobbyOrder: boolean) => void;
+  sandboxSetSeat: (seat: number) => void;
+  sandboxSetSeeAll: (enabled: boolean) => void;
+  sandboxGrant: (
+    seat: number,
+    resource: Resource,
+    delta: number,
+    bypassBank?: boolean,
+  ) => void;
+  sandboxGiveDevCard: (
+    seat: number,
+    cardType: DevCardType,
+    bypassBank?: boolean,
+  ) => void;
+  sandboxSetNextRoll: (dice: readonly [number, number] | null) => void;
+  sandboxMoveRobber: (hexId: string) => void;
+  sandboxJumpTo: (target: SandboxJumpTarget) => void;
+  sandboxReset: (sameBoard: boolean) => void;
 }
 
 export function useGameRoom(
@@ -64,6 +90,9 @@ export function useGameRoom(
   const [view, setView] = useState<PlayerView | null>(null);
   const [legal, setLegal] = useState<LegalActionsResult | null>(null);
   const [deadline, setDeadline] = useState<RoomDeadlineInfo | null>(null);
+  const [sandboxState, setSandboxState] = useState<SandboxStateSnapshot | null>(
+    null,
+  );
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [actionPending, setActionPending] = useState(false);
@@ -76,6 +105,7 @@ export function useGameRoom(
   );
 
   const socketRef = useRef<PartySocket | null>(null);
+  const recentMessagesRef = useRef<ServerMessage[]>([]);
   const toastSeqRef = useRef(1);
   const toastTimerRef = useRef<number | null>(null);
   const pendingRejoinRef = useRef<string | null>(initialRejoinCode ?? null);
@@ -115,6 +145,8 @@ export function useGameRoom(
       setView(null);
       setLegal(null);
       setDeadline(null);
+      setSandboxState(null);
+      recentMessagesRef.current = [];
       setStatus('disconnected');
       setActionPending(false);
       setKickedReason(null);
@@ -182,12 +214,17 @@ export function useGameRoom(
     socket.addEventListener('message', (ev) => {
       try {
         const msg = JSON.parse(String(ev.data)) as ServerMessage;
+        recentMessagesRef.current = [
+          ...recentMessagesRef.current.slice(-49),
+          msg,
+        ];
         if (msg.type === 'ROOM') {
           setRoom(msg.room);
           setYou(msg.you);
           setView(null);
           setLegal(null);
           setDeadline(null);
+          setSandboxState(null);
           setActionPending(false);
           pendingRejoinRef.current = null;
         } else if (msg.type === 'STATE') {
@@ -198,6 +235,8 @@ export function useGameRoom(
           setDeadline(msg.deadline);
           setActionPending(false);
           pendingRejoinRef.current = null;
+        } else if (msg.type === 'SANDBOX_STATE') {
+          setSandboxState(msg.sandboxState);
         } else if (msg.type === 'ACTION_REJECTED') {
           setActionPending(false);
           setRejectionNonce((n) => n + 1);
@@ -213,7 +252,8 @@ export function useGameRoom(
           } else if (
             msg.code === 'ROOM_CLOSED' ||
             msg.code === 'ROOM_EXPIRED' ||
-            msg.code === 'ROOM_NOT_FOUND'
+            msg.code === 'ROOM_NOT_FOUND' ||
+            msg.code === 'SANDBOX_PRIVATE'
           ) {
             setRoomClosedReason(msg.error);
             socket.close();
@@ -372,12 +412,142 @@ export function useGameRoom(
     [sendMessage],
   );
 
+  // Expose read-only debug hook ONLY in sandbox rooms for the sandbox owner;
+  // strictly undefined in normal rooms and outside sandbox rooms.
+  useEffect(() => {
+    const win = window as unknown as Record<string, unknown>;
+    if (room?.isSandbox && you?.isSandboxOwner) {
+      const hook = Object.freeze({
+        view,
+        legal,
+        room,
+        you,
+        sandboxState,
+        messages: Object.freeze([...recentMessagesRef.current]),
+      });
+      Object.defineProperty(win, '__catanSandbox', {
+        value: hook,
+        configurable: true,
+        writable: false,
+        enumerable: true,
+      });
+    } else {
+      delete win['__catanSandbox'];
+    }
+    return () => {
+      delete win['__catanSandbox'];
+    };
+  }, [room, you, view, legal, sandboxState]);
+
+  const sandboxAddDummy = useCallback(() => {
+    sendMessage({ type: 'SANDBOX_ADD_DUMMY' });
+  }, [sendMessage]);
+
+  const sandboxRemoveDummy = useCallback(
+    (memberId: string) => {
+      sendMessage({ type: 'SANDBOX_REMOVE_DUMMY', memberId });
+    },
+    [sendMessage],
+  );
+
+  const sandboxSetKeepOrder = useCallback(
+    (keepLobbyOrder: boolean) => {
+      sendMessage({ type: 'SANDBOX_SET_KEEP_ORDER', keepLobbyOrder });
+    },
+    [sendMessage],
+  );
+
+  const sandboxSetSeat = useCallback(
+    (seat: number) => {
+      sendMessage({ type: 'SANDBOX_SET_SEAT', seat });
+    },
+    [sendMessage],
+  );
+
+  const sandboxSetSeeAll = useCallback(
+    (enabled: boolean) => {
+      if (!enabled) {
+        setSandboxState(null);
+      }
+      sendMessage({ type: 'SANDBOX_SET_SEE_ALL', enabled });
+    },
+    [sendMessage],
+  );
+
+  const sandboxGrant = useCallback(
+    (
+      seat: number,
+      resource: Resource,
+      delta: number,
+      bypassBank = false,
+    ) => {
+      sendMessage({
+        type: 'SANDBOX_GRANT',
+        seat,
+        resource,
+        delta,
+        bypassBank,
+      });
+    },
+    [sendMessage],
+  );
+
+  const sandboxGiveDevCard = useCallback(
+    (seat: number, cardType: DevCardType, bypassBank = false) => {
+      sendMessage({
+        type: 'SANDBOX_GIVE_DEV_CARD',
+        seat,
+        cardType,
+        bypassBank,
+      });
+    },
+    [sendMessage],
+  );
+
+  const sandboxSetNextRoll = useCallback(
+    (dice: readonly [number, number] | null) => {
+      sendMessage({
+        type: 'SANDBOX_SET_NEXT_ROLL',
+        dice: dice ? [dice[0], dice[1]] : null,
+      });
+    },
+    [sendMessage],
+  );
+
+  const sandboxMoveRobber = useCallback(
+    (hexId: string) => {
+      sendMessage({ type: 'SANDBOX_MOVE_ROBBER', hexId });
+    },
+    [sendMessage],
+  );
+
+  const sandboxJumpTo = useCallback(
+    (target: SandboxJumpTarget) => {
+      setActionPending(true);
+      if (!sendMessage({ type: 'SANDBOX_JUMP_TO', target })) {
+        setActionPending(false);
+      }
+    },
+    [sendMessage],
+  );
+
+  const sandboxReset = useCallback(
+    (sameBoard: boolean) => {
+      setActionPending(true);
+      if (!sendMessage({ type: 'SANDBOX_RESET', sameBoard })) {
+        setActionPending(false);
+      }
+    },
+    [sendMessage],
+  );
+
   return {
     room,
     you,
     view,
     legal,
     deadline,
+    sandboxState,
     status,
     clockOffsetMs,
     actionPending,
@@ -403,5 +573,16 @@ export function useGameRoom(
     sendChat,
     claimRejoinCode,
     clearToast,
+    sandboxAddDummy,
+    sandboxRemoveDummy,
+    sandboxSetKeepOrder,
+    sandboxSetSeat,
+    sandboxSetSeeAll,
+    sandboxGrant,
+    sandboxGiveDevCard,
+    sandboxSetNextRoll,
+    sandboxMoveRobber,
+    sandboxJumpTo,
+    sandboxReset,
   };
 }

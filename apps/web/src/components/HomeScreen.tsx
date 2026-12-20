@@ -12,6 +12,7 @@ import { PlayerAvatar } from './PlayerAvatar.js';
 
 interface HomeScreenProps {
   user: AuthUser | null;
+  canSandbox: boolean;
   guestName: string;
   onGuestNameChange: (name: string) => void;
   activeRoomCode: string | null;
@@ -19,6 +20,7 @@ interface HomeScreenProps {
   creatingRoom: boolean;
   error: string | null;
   onCreateRoom: () => void;
+  onCreateSandbox: () => void;
   onJoinRoom: (code: string) => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenProfile: () => void;
@@ -29,6 +31,7 @@ interface HomeScreenProps {
 
 export function HomeScreen({
   user,
+  canSandbox,
   guestName,
   onGuestNameChange,
   activeRoomCode,
@@ -36,6 +39,7 @@ export function HomeScreen({
   creatingRoom,
   error,
   onCreateRoom,
+  onCreateSandbox,
   onJoinRoom,
   onOpenAuth,
   onOpenProfile,
@@ -133,7 +137,11 @@ export function HomeScreen({
         </nav>
       </header>
 
-      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-6">
+      <main
+        className={`mx-auto flex w-full flex-1 flex-col justify-center px-4 py-6 ${
+          canSandbox ? 'max-w-3xl' : 'max-w-2xl'
+        }`}
+      >
         <div className="parchment-panel p-6 sm:p-7">
           <div className="mb-5 text-center">
             <h2 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
@@ -199,8 +207,10 @@ export function HomeScreen({
             </p>
           )}
 
-          {/* Big square tiles for Create Room & Join Room */}
-          <div className="grid gap-4 sm:grid-cols-2">
+          {/* Big square tiles for Create Room, Join Room, and admin-only Sandbox */}
+          <div
+            className={`grid gap-4 ${canSandbox ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
+          >
             <button
               type="button"
               data-testid="create-room-btn"
@@ -250,6 +260,24 @@ export function HomeScreen({
                 Join Table
               </button>
             </form>
+
+            {canSandbox && (
+              <button
+                type="button"
+                data-testid="create-sandbox-btn"
+                disabled={creatingRoom}
+                onClick={onCreateSandbox}
+                className="tile-btn tile-btn-amber flex h-44 w-full flex-col items-center justify-center gap-3 p-5"
+              >
+                <IconCrown size={44} />
+                <span className="font-display text-lg font-extrabold">
+                  Sandbox
+                </span>
+                <span className="text-xs font-semibold opacity-90">
+                  Admin test table · Control all seats
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </main>

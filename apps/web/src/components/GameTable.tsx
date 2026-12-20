@@ -5,11 +5,14 @@ import {
   TERRAIN_TO_RESOURCE,
   totalResources,
   type ClientGameAction,
+  type DevCardType,
   type LegalActionsResult,
   type PlayerView,
   type PublicRoomInfo,
   type Resource,
   type RoomDeadlineInfo,
+  type SandboxJumpTarget,
+  type SandboxStateSnapshot,
   type SeatColor,
   type TradeOffer,
   type ViewerIdentity,
@@ -65,6 +68,15 @@ import { BankStrip, ChatBox, GameLogFeed } from './LogChatPanel.js';
 import { PlayerAvatar } from './PlayerAvatar.js';
 import { PhonePlayerStrip, PlayerRows } from './PlayerRows.js';
 import { ResourceCard } from './ResourceIcon.js';
+import {
+  SandboxBar,
+  computeFollowTargetSeat,
+} from './SandboxBar.js';
+import {
+  SandboxDevicePreviewModal,
+  SandboxToolsDrawer,
+  type PreviewViewportSize,
+} from './SandboxToolsDrawer.js';
 import { StealPicker, type StealCandidateInfo } from './StealPicker.js';
 import { TileButton } from './TileButton.js';
 import {
@@ -93,6 +105,25 @@ interface GameTableProps {
   onEndGame: () => void;
   onLeave: () => void;
   onOpenSettings: () => void;
+  // Sandbox-only props (unused in normal rooms)
+  sandboxState?: SandboxStateSnapshot | null;
+  onSandboxSetSeat?: (seat: number) => void;
+  onSandboxSetSeeAll?: (enabled: boolean) => void;
+  onSandboxGrant?: (
+    seat: number,
+    resource: Resource,
+    delta: number,
+    bypassBank: boolean,
+  ) => void;
+  onSandboxGiveDevCard?: (
+    seat: number,
+    cardType: DevCardType,
+    bypassBank: boolean,
+  ) => void;
+  onSandboxSetNextRoll?: (dice: readonly [number, number] | null) => void;
+  onSandboxMoveRobber?: (hexId: string) => void;
+  onSandboxJumpTo?: (target: SandboxJumpTarget) => void;
+  onSandboxReset?: (sameBoard: boolean) => void;
 }
 
 type BuildHoverKind = 'road' | 'settlement' | 'city' | 'devCard' | null;
@@ -118,11 +149,52 @@ export function GameTable({
   onEndGame,
   onLeave,
   onOpenSettings,
+  sandboxState = null,
+  onSandboxSetSeat,
+  onSandboxSetSeeAll,
+  onSandboxGrant,
+  onSandboxGiveDevCard,
+  onSandboxSetNextRoll,
+  onSandboxMoveRobber,
+  onSandboxJumpTo,
+  onSandboxReset,
 }: GameTableProps) {
   const vp = useViewport();
   const isPhone = vp.mode === 'phone';
   const isTablet = vp.mode === 'tablet';
   const isDesktop = vp.mode === 'desktop';
+
+  const isSandboxOwner = Boolean(room.isSandbox && you.isSandboxOwner);
+  const isPreviewFrame = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('preview') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+  const [followAction, setFollowAction] = useState(true);
+  const [seeAllHands, setSeeAllHands] = useState(false);
+  const [sandboxToolsOpen, setSandboxToolsOpen] = useState(false);
+  const [previewSize, setPreviewSize] = useState<PreviewViewportSize | null>(
+    null,
+  );
+
+  // Follow the action (sandbox only): switch automatically when stepId or trade responses advance
+  const followTriggerKey = isSandboxOwner
+    ? `${view.stepId}|${view.phase}|${view.activeSeat}|${Object.keys(view.pendingDiscards).join(',')}|${view.currentTrade ? `${view.currentTrade.id}:${JSON.stringify(view.currentTrade.responses)}` : ''}`
+    : '';
+  const currentSeatRef = useRef<number | null>(you.seat);
+  currentSeatRef.current = you.seat;
+
+  useEffect(() => {
+    if (!isSandboxOwner || !followAction || !onSandboxSetSeat) return;
+    const nextSeat = computeFollowTargetSeat(view, currentSeatRef.current);
+    if (nextSeat !== null && nextSeat !== currentSeatRef.current) {
+      onSandboxSetSeat(nextSeat);
+    }
+    // Intentionally keyed on followAction + followTriggerKey so manual seat clicks aren't overridden
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSandboxOwner, followAction, followTriggerKey]);
 
   useWakeLock(room.stage === 'IN_PROGRESS');
 
@@ -795,6 +867,7 @@ export function GameTable({
           clockOffsetMs={clockOffsetMs}
           manifest={manifest}
           colorBlind={prefs.colorBlind}
+          sandboxState={isSandboxOwner && seeAllHands ? sandboxState : null}
           onTogglePauseOffers={onSetPauseOffers}
           onToggleAutopilot={onSetAutopilot}
         />
@@ -927,11 +1000,34 @@ export function GameTable({
       data-testid="game-table"
       className="relative flex h-full w-full flex-col overflow-hidden bg-[#1561A8]"
     >
+      {/* Sandbox-only slim seat switcher bar at the very top (never overlaps board) */}
+      {isSandboxOwner && onSandboxSetSeat && onSandboxSetSeeAll && (
+        <SandboxBar
+          view={view}
+          room={room}
+          you={you}
+          colorBlind={prefs.colorBlind}
+          followAction={followAction}
+          seeAllHands={seeAllHands}
+          toolsOpen={sandboxToolsOpen}
+          isPreviewFrame={isPreviewFrame}
+          onSelectSeat={onSandboxSetSeat}
+          onToggleFollow={setFollowAction}
+          onToggleSeeAll={(next) => {
+            setSeeAllHands(next);
+            onSandboxSetSeeAll(next);
+          }}
+          onToggleTools={() => setSandboxToolsOpen((o) => !o)}
+        />
+      )}
+
       {/* Full-width your-turn / paired-build banner (2 seconds, docked top-centre non-blocking) */}
       {turnBanner && (
         <div
           data-testid="turn-banner"
-          className="pointer-events-none fixed inset-x-0 top-3 z-40 flex justify-center px-4"
+          className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4 ${
+            isSandboxOwner ? 'top-12' : 'top-3'
+          }`}
         >
           <div className="parchment-panel font-display border-2 border-[#FFD54A] px-6 py-1.5 text-center text-base font-extrabold text-slate-900 shadow-2xl">
             {turnBanner}
@@ -941,7 +1037,7 @@ export function GameTable({
 
       {/* ==================== PHONE LAYOUT (<768px, Section 9) ==================== */}
       {isPhone ? (
-        <div className="flex h-full min-h-0 flex-col bg-[#1561A8]">
+        <div className="flex min-h-0 flex-1 flex-col bg-[#1561A8]">
           {/* Phone Top bar: Settings + Info on left, compact Bank in middle, LR/LA icons on right */}
           <div className="flex shrink-0 items-center justify-between gap-1.5 bg-[#0F4C85] px-1.5 py-1">
             <div className="flex shrink-0 items-center gap-1">
@@ -1379,7 +1475,7 @@ export function GameTable({
         </div>
       ) : (
         /* ==================== LAPTOP & TABLET LAYOUT (>=768px, Section 6) ==================== */
-        <div className="relative flex h-full min-h-0 w-full">
+        <div className="relative flex min-h-0 w-full flex-1">
           {/* Left + Centre: Board & Bottom bar */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Board stage */}
@@ -1981,6 +2077,43 @@ export function GameTable({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Sandbox collapsible Tools panel & Device Preview overlay */}
+      {isSandboxOwner &&
+        !isPreviewFrame &&
+        sandboxToolsOpen &&
+        onSandboxGrant &&
+        onSandboxGiveDevCard &&
+        onSandboxSetNextRoll &&
+        onSandboxMoveRobber &&
+        onSandboxJumpTo &&
+        onSandboxReset && (
+          <SandboxToolsDrawer
+            view={view}
+            room={room}
+            currentSeat={you.seat}
+            sandboxState={sandboxState}
+            manifest={manifest}
+            actionPending={actionPending}
+            onClose={() => setSandboxToolsOpen(false)}
+            onGrant={onSandboxGrant}
+            onGiveDevCard={onSandboxGiveDevCard}
+            onSetNextRoll={onSandboxSetNextRoll}
+            onMoveRobber={onSandboxMoveRobber}
+            onJumpTo={onSandboxJumpTo}
+            onReset={onSandboxReset}
+            onOpenPreview={(sz) => setPreviewSize(sz)}
+          />
+        )}
+
+      {isSandboxOwner && !isPreviewFrame && previewSize && (
+        <SandboxDevicePreviewModal
+          roomCode={room.roomCode}
+          size={previewSize}
+          onChangeSize={setPreviewSize}
+          onClose={() => setPreviewSize(null)}
+        />
       )}
 
       {/* Pause overlay */}

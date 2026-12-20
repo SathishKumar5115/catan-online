@@ -52,9 +52,14 @@ export default {
       ACCOUNTS: env.ACCOUNTS,
       DB: env.DB,
       ADMIN_USERNAME: env.ADMIN_USERNAME,
-      onInitRoom: async (roomCode: string) => {
+      ENABLE_TEST_CONTROLS: env.ENABLE_TEST_CONTROLS,
+      onInitRoom: async (roomCode: string, init) => {
         const stub = await getServerByName(env.GAME_ROOM, roomCode);
-        await stub.fetch('https://internal/internal/init', { method: 'POST' });
+        await stub.fetch('https://internal/internal/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(init ?? {}),
+        });
       },
       onCloseRoom: async (roomCode: string, reason?: string) => {
         const stub = await getServerByName(env.GAME_ROOM, roomCode);

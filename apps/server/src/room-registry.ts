@@ -24,6 +24,40 @@ export interface RoomRegistrySnapshot {
   readonly players: readonly AdminRoomPlayerInfo[];
   readonly lastActivityAt: number;
   readonly members: readonly RoomRegistryMember[];
+  readonly sandbox?: boolean;
+}
+
+function parsePlayersJson(raw: string): {
+  sandbox: boolean;
+  players: AdminRoomPlayerInfo[];
+} {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    let sandbox = false;
+    let list: unknown[] = [];
+    if (Array.isArray(parsed)) {
+      list = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      sandbox = obj['sandbox'] === true;
+      if (Array.isArray(obj['players'])) {
+        list = obj['players'] as unknown[];
+      }
+    }
+    const players: AdminRoomPlayerInfo[] = list
+      .filter((p): p is Record<string, unknown> =>
+        Boolean(p && typeof p === 'object'),
+      )
+      .map((p) => ({
+        name: String(p['name'] ?? ''),
+        color: String(p['color'] ?? 'red') as SeatColor,
+        connected: Boolean(p['connected']),
+        isHost: Boolean(p['isHost']),
+      }));
+    return { sandbox, players };
+  } catch {
+    return { sandbox: false, players: [] };
+  }
 }
 
 interface ActiveRoomRow {
@@ -61,28 +95,36 @@ export class RoomRegistryService {
     return keys;
   }
 
-  async createRoom(roomCode: string): Promise<void> {
+  async createRoom(
+    roomCode: string,
+    opts?: { sandbox?: boolean },
+  ): Promise<void> {
     const code = roomCode.toUpperCase();
     const nowMs = this.now();
+    const playersJson = opts?.sandbox
+      ? JSON.stringify({ sandbox: true, players: [] })
+      : '[]';
     await this.db
       .prepare(
         `INSERT INTO active_rooms (
            room_code, status, phase, turn_number, players_json, player_count, created_at, last_activity_at
          )
-         VALUES (?, 'LOBBY', 'lobby', 0, '[]', 0, ?, ?)
+         VALUES (?, 'LOBBY', 'lobby', 0, ?, 0, ?, ?)
          ON CONFLICT(room_code) DO UPDATE SET
            status = 'LOBBY',
            phase = 'lobby',
            turn_number = 0,
-           players_json = '[]',
+           players_json = excluded.players_json,
            player_count = 0,
            last_activity_at = excluded.last_activity_at`,
       )
-      .bind(code, nowMs, nowMs)
+      .bind(code, playersJson, nowMs, nowMs)
       .run();
   }
 
-  async getRoomStatus(roomCode: string): Promise<RoomStatusResponse> {
+  async getRoomStatus(
+    roomCode: string,
+  ): Promise<RoomStatusResponse & { readonly isSandbox?: boolean }> {
     const code = roomCode.toUpperCase();
     const row = await this.db
       .prepare(
@@ -101,6 +143,7 @@ export class RoomRegistryService {
       };
     }
 
+    const { sandbox } = parsePlayersJson(row.players_json);
     return {
       exists: true,
       roomCode: row.room_code,
@@ -108,6 +151,7 @@ export class RoomRegistryService {
       phase: row.phase as Phase,
       playerCount: row.player_count,
       maxPlayers: MAX_ROOM_MEMBERS,
+      ...(sandbox ? { isSandbox: true } : {}),
     };
   }
 
@@ -151,6 +195,10 @@ export class RoomRegistryService {
       isHost: Boolean(p.isHost),
     }));
 
+    const playersJson = snapshot.sandbox
+      ? JSON.stringify({ sandbox: true, players: publicPlayers })
+      : JSON.stringify(publicPlayers);
+
     await this.db
       .prepare(
         `INSERT INTO active_rooms (
@@ -170,7 +218,7 @@ export class RoomRegistryService {
         snapshot.status,
         snapshot.phase,
         snapshot.turnNumber,
-        JSON.stringify(publicPlayers),
+        playersJson,
         publicPlayers.length,
         nowMs,
         nowMs,
@@ -178,12 +226,16 @@ export class RoomRegistryService {
       .run();
 
     // Refresh member locks for this room; release immediately on GAME_OVER, ENDED_BY_HOST, CLOSED, or EXPIRED
+    // Sandbox rooms NEVER hold active_room_members locks so they never appear in /api/rooms/active.
     await this.db
       .prepare('DELETE FROM active_room_members WHERE room_code = ?')
       .bind(code)
       .run();
 
-    if (snapshot.status === 'LOBBY' || snapshot.status === 'IN_PROGRESS') {
+    if (
+      !snapshot.sandbox &&
+      (snapshot.status === 'LOBBY' || snapshot.status === 'IN_PROGRESS')
+    ) {
       for (const m of snapshot.members) {
         const keys = await this.memberKeys({
           accountId: m.accountId,
@@ -235,24 +287,7 @@ export class RoomRegistryService {
       .all<ActiveRoomRow>();
 
     return (result.results ?? []).map((row) => {
-      let players: AdminRoomPlayerInfo[] = [];
-      try {
-        const parsed = JSON.parse(row.players_json) as unknown;
-        if (Array.isArray(parsed)) {
-          players = parsed
-            .filter((p): p is Record<string, unknown> =>
-              Boolean(p && typeof p === 'object'),
-            )
-            .map((p) => ({
-              name: String(p['name'] ?? ''),
-              color: String(p['color'] ?? 'red') as SeatColor,
-              connected: Boolean(p['connected']),
-              isHost: Boolean(p['isHost']),
-            }));
-        }
-      } catch {
-        players = [];
-      }
+      const { sandbox, players } = parsePlayersJson(row.players_json);
 
       return {
         roomCode: row.room_code,
@@ -267,6 +302,7 @@ export class RoomRegistryService {
         players,
         createdAt: row.created_at,
         lastActivityAt: row.last_activity_at,
+        ...(sandbox ? { sandbox: true } : {}),
       };
     });
   }

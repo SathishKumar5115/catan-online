@@ -12,8 +12,26 @@ import {
   TradeResponseInputSchema,
   type LegalActionsResult,
 } from './actions.js';
-import type { FiveSixRule } from './constants.js';
-import type { PlayerView } from './types.js';
+import {
+  DEV_CARD_TYPES,
+  type DevCardType,
+  type FiveSixRule,
+  type ResourceMap,
+} from './constants.js';
+import type { PlayerView, ViewerDevCard } from './types.js';
+
+export const DevCardTypeSchema = z.enum(DEV_CARD_TYPES);
+
+export const SandboxJumpTargetSchema = z.enum([
+  'setupDone',
+  'discard',
+  'canTradeAndBuild',
+  'canBankTrade',
+  'hasPlayableDev',
+  'nearWin',
+  'gameOver',
+]);
+export type SandboxJumpTarget = z.infer<typeof SandboxJumpTargetSchema>;
 
 export const MAX_WS_MESSAGE_BYTES = 8 * 1024; // 8 KB
 export const MAX_ROOM_MEMBERS = 6;
@@ -296,6 +314,64 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('CHAT'),
     text: ChatTextSchema,
   }),
+  // Sandbox-only client messages (refused in normal rooms and from non-owner connections)
+  z.object({
+    type: z.literal('SANDBOX_ADD_DUMMY'),
+    name: DisplayNameSchema.optional(),
+    color: SeatColorSchema.optional(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_REMOVE_DUMMY'),
+    memberId: z.string().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_SET_KEEP_ORDER'),
+    keepLobbyOrder: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_SET_SEAT'),
+    seat: SeatSchema,
+  }),
+  z.object({
+    type: z.literal('SANDBOX_SET_SEE_ALL'),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_GRANT'),
+    seat: SeatSchema,
+    resource: ResourceSchema,
+    delta: z
+      .number()
+      .int()
+      .min(-24)
+      .max(24)
+      .refine((n) => n !== 0, 'Delta must be non-zero.'),
+    bypassBank: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_GIVE_DEV_CARD'),
+    seat: SeatSchema,
+    cardType: DevCardTypeSchema,
+    bypassBank: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_SET_NEXT_ROLL'),
+    dice: z
+      .tuple([z.number().int().min(1).max(6), z.number().int().min(1).max(6)])
+      .nullable(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_MOVE_ROBBER'),
+    hexId: z.string().min(1).max(16),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_JUMP_TO'),
+    target: SandboxJumpTargetSchema,
+  }),
+  z.object({
+    type: z.literal('SANDBOX_RESET'),
+    sameBoard: z.boolean(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -319,6 +395,7 @@ export interface PublicRoomMember {
   readonly autopilot: boolean;
   readonly pauseOffers: boolean;
   readonly isLoggedIn: boolean;
+  readonly isDummy?: boolean;
 }
 
 export interface RoomSystemNotice {
@@ -349,6 +426,8 @@ export interface PublicRoomInfo {
   readonly members: readonly PublicRoomMember[];
   readonly notices: readonly RoomSystemNotice[];
   readonly chat: readonly RoomChatMessage[];
+  readonly isSandbox?: boolean;
+  readonly keepLobbyOrder?: boolean;
 }
 
 export interface ViewerIdentity {
@@ -357,6 +436,24 @@ export interface ViewerIdentity {
   readonly isHost: boolean;
   readonly isSpectator: boolean;
   readonly rejoinCode: string | null;
+  readonly isSandboxOwner?: boolean;
+}
+
+export interface SandboxSeatSecrets {
+  readonly seat: number;
+  readonly resources: ResourceMap;
+  readonly devCards: readonly ViewerDevCard[];
+  readonly publicPoints: number;
+  readonly totalPoints: number;
+  readonly victoryPointCards: number;
+}
+
+export interface SandboxStateSnapshot {
+  readonly seats: readonly SandboxSeatSecrets[];
+  readonly devDeck: readonly DevCardType[];
+  readonly robberHexId: string;
+  readonly forcedNextRoll: readonly [number, number] | null;
+  readonly bankBypassed: boolean;
 }
 
 export interface SeatDeadlineInfo {
@@ -396,6 +493,10 @@ export type ServerMessage =
       readonly error: string;
     }
   | {
+      readonly type: 'SANDBOX_STATE';
+      readonly sandboxState: SandboxStateSnapshot;
+    }
+  | {
       readonly type: 'PONG';
       readonly ts?: number;
       readonly serverTime: number;
@@ -414,6 +515,10 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     room: z.unknown(),
     you: z.unknown(),
     deadline: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_STATE'),
+    sandboxState: z.unknown(),
   }),
   z.object({
     type: z.literal('ACTION_REJECTED'),

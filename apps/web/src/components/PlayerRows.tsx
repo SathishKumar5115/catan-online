@@ -1,10 +1,21 @@
-import type {
-  PlayerView,
-  PublicRoomInfo,
-  PublicRoomMember,
-  RoomDeadlineInfo,
-  ViewerIdentity,
+import {
+  RESOURCES,
+  type DevCardType,
+  type PlayerView,
+  type PublicRoomInfo,
+  type PublicRoomMember,
+  type RoomDeadlineInfo,
+  type SandboxStateSnapshot,
+  type ViewerIdentity,
 } from '@catan/shared';
+
+const SHORT_DEV_LABELS: Record<DevCardType, string> = {
+  knight: 'Knight',
+  victoryPoint: 'VP',
+  roadBuilding: 'Road',
+  yearOfPlenty: 'YoP',
+  monopoly: 'Mono',
+};
 import type { ArtManifest } from '../lib/art.js';
 import { getSeatTones } from '../lib/theme.js';
 import {
@@ -26,6 +37,7 @@ interface PlayerRowsProps {
   clockOffsetMs: number;
   manifest: ArtManifest | null;
   colorBlind: boolean;
+  sandboxState?: SandboxStateSnapshot | null;
   onTogglePauseOffers: (paused: boolean) => void;
   onToggleAutopilot: (seat: number, enabled: boolean) => void;
 }
@@ -39,6 +51,8 @@ export function PlayerRowCard({
   manifest,
   colorBlind,
   isSelfPanel = false,
+  sandboxState = null,
+  isSandboxRoom = false,
   onTogglePauseOffers,
   onToggleAutopilot,
 }: {
@@ -50,6 +64,8 @@ export function PlayerRowCard({
   manifest: ArtManifest | null;
   colorBlind: boolean;
   isSelfPanel?: boolean;
+  sandboxState?: SandboxStateSnapshot | null;
+  isSandboxRoom?: boolean;
   onTogglePauseOffers: (paused: boolean) => void;
   onToggleAutopilot: (seat: number, enabled: boolean) => void;
 }) {
@@ -71,8 +87,12 @@ export function PlayerRowCard({
   const hasLargestArmy = view.largestArmy.holder === seat;
   const seatDeadline = deadline?.seats.find((d) => d.seat === seat) ?? null;
 
-  const pointsDisplay =
-    isMe && view.self ? view.self.totalPoints : p.publicPoints;
+  const secret = sandboxState?.seats.find((s) => s.seat === seat) ?? null;
+  const pointsDisplay = secret
+    ? secret.totalPoints
+    : isMe && view.self
+      ? view.self.totalPoints
+      : p.publicPoints;
   const avatarSize = isSelfPanel ? 58 : 40;
 
   return (
@@ -243,19 +263,65 @@ export function PlayerRowCard({
             </button>
           )}
 
-          {you.isHost && !member.connected && !isMe && (
-            <button
-              type="button"
-              onClick={() => onToggleAutopilot(seat, !member.autopilot)}
-              title={member.autopilot ? 'Disable autopilot' : 'Switch seat to autopilot'}
-              className="font-display inline-flex items-center gap-1 rounded-[5px] bg-slate-800 px-1.5 py-1 text-[10px] font-extrabold text-white hover:bg-slate-700"
-            >
-              <IconBot size={11} />
-              <span>{member.autopilot ? 'Stop' : 'Auto'}</span>
-            </button>
-          )}
+          {you.isHost &&
+            !isMe &&
+            (!member.connected || (isSandboxRoom && member.isDummy)) && (
+              <button
+                type="button"
+                data-testid={`autopilot-toggle-${seat}`}
+                onClick={() => onToggleAutopilot(seat, !member.autopilot)}
+                title={
+                  member.autopilot
+                    ? 'Disable autopilot'
+                    : 'Switch seat to autopilot'
+                }
+                className="font-display inline-flex items-center gap-1 rounded-[5px] bg-slate-800 px-1.5 py-1 text-[10px] font-extrabold text-white hover:bg-slate-700"
+              >
+                <IconBot size={11} />
+                <span>{member.autopilot ? 'Stop' : 'Auto'}</span>
+              </button>
+            )}
         </div>
       </div>
+
+      {/* Sandbox "See all hands" strip: real hand as tiny cards + dev card types */}
+      {secret && (
+        <div
+          data-testid={`sandbox-hand-${seat}`}
+          className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-black/10 pt-1.5"
+        >
+          {RESOURCES.filter((res) => secret.resources[res] > 0).length === 0 ? (
+            <span className="text-[10px] font-semibold italic text-slate-600">
+              No resources
+            </span>
+          ) : (
+            RESOURCES.filter((res) => secret.resources[res] > 0).map((res) => (
+              <span
+                key={res}
+                className="inline-flex items-center gap-0.5 rounded bg-black/5 px-1 py-0.5"
+              >
+                <ResourceCard resource={res} manifest={manifest} size="tiny" />
+                <span className="font-display text-[10px] font-extrabold text-slate-900">
+                  ×{secret.resources[res]}
+                </span>
+              </span>
+            ))
+          )}
+          {secret.devCards.length > 0 && (
+            <span className="ml-auto flex flex-wrap items-center gap-1">
+              {secret.devCards.map((c) => (
+                <span
+                  key={c.id}
+                  title={`${SHORT_DEV_LABELS[c.type]}${c.playableNow ? ' (playable)' : ''}`}
+                  className="font-display rounded bg-[#4338CA] px-1.5 py-0.5 text-[9px] font-extrabold text-white"
+                >
+                  {SHORT_DEV_LABELS[c.type]}
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -271,6 +337,7 @@ export function PlayerRows({
   clockOffsetMs,
   manifest,
   colorBlind,
+  sandboxState = null,
   onTogglePauseOffers,
   onToggleAutopilot,
 }: PlayerRowsProps) {
@@ -293,6 +360,8 @@ export function PlayerRows({
           clockOffsetMs={clockOffsetMs}
           manifest={manifest}
           colorBlind={colorBlind}
+          sandboxState={sandboxState}
+          isSandboxRoom={Boolean(room.isSandbox)}
           onTogglePauseOffers={onTogglePauseOffers}
           onToggleAutopilot={onToggleAutopilot}
         />
@@ -308,6 +377,8 @@ export function PlayerRows({
           manifest={manifest}
           colorBlind={colorBlind}
           isSelfPanel
+          sandboxState={sandboxState}
+          isSandboxRoom={Boolean(room.isSandbox)}
           onTogglePauseOffers={onTogglePauseOffers}
           onToggleAutopilot={onToggleAutopilot}
         />

@@ -42,6 +42,9 @@ interface LobbyScreenProps {
   onSendChat: (text: string) => boolean;
   onClaimRejoinCode: (code: string) => void;
   onOpenSettings: () => void;
+  onSandboxAddDummy?: () => void;
+  onSandboxRemoveDummy?: (memberId: string) => void;
+  onSandboxSetKeepOrder?: (keepLobbyOrder: boolean) => void;
 }
 
 function formatTimerOption(v: TurnTimerOption): string {
@@ -72,6 +75,9 @@ export function LobbyScreen({
   onSendChat,
   onClaimRejoinCode,
   onOpenSettings,
+  onSandboxAddDummy,
+  onSandboxRemoveDummy,
+  onSandboxSetKeepOrder,
 }: LobbyScreenProps) {
   const me = room.members.find((m) => m.memberId === you.memberId) ?? null;
   const takenColors = new Set(
@@ -175,6 +181,14 @@ export function LobbyScreen({
           <span className="font-display text-lg font-extrabold text-white drop-shadow">
             Catan Room Lobby
           </span>
+          {room.isSandbox && (
+            <span
+              data-testid="sandbox-ribbon"
+              className="font-display rounded-[5px] border border-[#92400E] bg-[#FFD54A] px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow"
+            >
+              Sandbox
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -303,20 +317,47 @@ export function LobbyScreen({
                         READY
                       </span>
                     )}
-                    {you.isHost && !m.isHost && (
+                    {room.isSandbox && m.isDummy && onSandboxRemoveDummy ? (
                       <button
                         type="button"
-                        onClick={() => onKick(m.memberId)}
-                        aria-label={`Kick ${m.name}`}
+                        data-testid={`sandbox-remove-dummy-${m.name}`}
+                        onClick={() => onSandboxRemoveDummy(m.memberId)}
+                        aria-label={`Remove ${m.name}`}
                         className="font-display rounded bg-[#C62828] px-2 py-0.5 text-[10px] font-extrabold text-white hover:bg-[#991B1B]"
                       >
-                        Kick
+                        Remove
                       </button>
+                    ) : (
+                      you.isHost &&
+                      !m.isHost && (
+                        <button
+                          type="button"
+                          onClick={() => onKick(m.memberId)}
+                          aria-label={`Kick ${m.name}`}
+                          className="font-display rounded bg-[#C62828] px-2 py-0.5 text-[10px] font-extrabold text-white hover:bg-[#991B1B]"
+                        >
+                          Kick
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
               ))}
             </div>
+
+            {room.isSandbox && you.isSandboxOwner && onSandboxAddDummy && (
+              <div className="mt-3">
+                <button
+                  type="button"
+                  data-testid="sandbox-add-dummy-btn"
+                  disabled={room.members.length >= 6}
+                  onClick={onSandboxAddDummy}
+                  className="tile-btn tile-btn-amber font-display h-10 w-full text-xs font-extrabold"
+                >
+                  + Add test player ({room.members.length}/6)
+                </button>
+              </div>
+            )}
 
             {me && (
               <div className="mt-4 border-t border-[#C9BD9C] pt-3">
@@ -513,6 +554,30 @@ export function LobbyScreen({
                     Each player gets this long for their turn; other steps scale from it.
                   </p>
                 </div>
+
+                {room.isSandbox &&
+                  you.isSandboxOwner &&
+                  onSandboxSetKeepOrder && (
+                    <label className="stone-panel mt-2 flex cursor-pointer items-center justify-between gap-2 p-3">
+                      <div>
+                        <div className="font-display text-sm font-extrabold text-slate-900">
+                          Keep lobby order
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-700">
+                          Skip seat shuffle so lobby order determines who goes first.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        data-testid="sandbox-keep-order-toggle"
+                        checked={Boolean(room.keepLobbyOrder)}
+                        onChange={(e) =>
+                          onSandboxSetKeepOrder(e.target.checked)
+                        }
+                        className="h-5 w-5 accent-[#1561A8]"
+                      />
+                    </label>
+                  )}
               </div>
             </div>
 

@@ -237,6 +237,10 @@ export interface GameState {
   readonly stats: MatchStats;
   readonly rngSeed: number;
   readonly stepId: number;
+  /** Sandbox-only: next ROLL_DICE uses these dice once, then clears. Never set in normal games. */
+  readonly forcedNextRoll?: readonly [number, number] | null;
+  /** Sandbox-only: true when a sandbox grant bypassed bank/dev-deck conservation. */
+  readonly sandboxBankBypassed?: boolean;
 }
 
 export interface PublicPlayerView {

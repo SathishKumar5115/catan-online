@@ -15,7 +15,7 @@ import {
   ApiError,
   createRoomOnServer,
   fetchActiveRoom,
-  fetchCurrentUser,
+  fetchCurrentSession,
 } from './lib/api.js';
 import { useArtManifest } from './lib/art.js';
 import { usePlayerPreferences } from './lib/player-settings.js';
@@ -50,6 +50,7 @@ export default function App() {
     getRoomCodeFromUrl(),
   );
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [canSandbox, setCanSandbox] = useState(false);
   const [guestName, setGuestName] = useState<string>(() =>
     getSavedPlayerName(),
   );
@@ -83,11 +84,12 @@ export default function App() {
   }, []);
 
   const refreshSession = useCallback(async () => {
-    const [me, active] = await Promise.all([
-      fetchCurrentUser(),
+    const [session, active] = await Promise.all([
+      fetchCurrentSession(),
       fetchActiveRoom(getOrCreateSessionToken()),
     ]);
-    setUser(me);
+    setUser(session.user);
+    setCanSandbox(session.canSandbox);
     setActiveRoomCode(active);
   }, []);
 
@@ -132,11 +134,14 @@ export default function App() {
     void refreshSession();
   };
 
-  const handleCreateRoom = async () => {
+  const handleCreateRoom = async (sandbox = false) => {
     setHomeError(null);
     setCreatingRoom(true);
     try {
-      const code = await createRoomOnServer(getOrCreateSessionToken());
+      const code = await createRoomOnServer(
+        getOrCreateSessionToken(),
+        sandbox ? { sandbox: true } : undefined,
+      );
       enterRoom(code);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -158,13 +163,15 @@ export default function App() {
     screen = (
       <HomeScreen
         user={user}
+        canSandbox={canSandbox}
         guestName={guestName}
         onGuestNameChange={handleGuestNameChange}
         activeRoomCode={activeRoomCode}
         colorBlind={prefs.colorBlind}
         creatingRoom={creatingRoom}
         error={homeError}
-        onCreateRoom={() => void handleCreateRoom()}
+        onCreateRoom={() => void handleCreateRoom(false)}
+        onCreateSandbox={() => void handleCreateRoom(true)}
         onJoinRoom={enterRoom}
         onOpenAuth={(mode) => setAuthModalMode(mode)}
         onOpenProfile={() => setProfileOpen(true)}
@@ -260,6 +267,9 @@ export default function App() {
         onSendChat={game.sendChat}
         onClaimRejoinCode={game.claimRejoinCode}
         onOpenSettings={() => setSettingsOpen(true)}
+        onSandboxAddDummy={game.sandboxAddDummy}
+        onSandboxRemoveDummy={game.sandboxRemoveDummy}
+        onSandboxSetKeepOrder={game.sandboxSetKeepOrder}
       />
     );
   } else if (
@@ -300,6 +310,15 @@ export default function App() {
         onEndGame={game.endGame}
         onLeave={exitToHome}
         onOpenSettings={() => setSettingsOpen(true)}
+        sandboxState={game.sandboxState}
+        onSandboxSetSeat={game.sandboxSetSeat}
+        onSandboxSetSeeAll={game.sandboxSetSeeAll}
+        onSandboxGrant={game.sandboxGrant}
+        onSandboxGiveDevCard={game.sandboxGiveDevCard}
+        onSandboxSetNextRoll={game.sandboxSetNextRoll}
+        onSandboxMoveRobber={game.sandboxMoveRobber}
+        onSandboxJumpTo={game.sandboxJumpTo}
+        onSandboxReset={game.sandboxReset}
       />
     );
   } else {

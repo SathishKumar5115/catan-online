@@ -118,18 +118,29 @@ export function handleRollDice(
   state: GameState,
   seat: number,
 ): { state: GameState; events: GameEventPayload[] } {
-  const d1 = nextInt(state.rngSeed, 6);
-  const d2 = nextInt(d1.nextSeed, 6);
-  const die1 = d1.value + 1;
-  const die2 = d2.value + 1;
+  let die1: number;
+  let die2: number;
+  let nextSeed: number;
+  if (state.forcedNextRoll) {
+    die1 = state.forcedNextRoll[0];
+    die2 = state.forcedNextRoll[1];
+    nextSeed = state.rngSeed;
+  } else {
+    const d1 = nextInt(state.rngSeed, 6);
+    const d2 = nextInt(d1.nextSeed, 6);
+    die1 = d1.value + 1;
+    die2 = d2.value + 1;
+    nextSeed = d2.nextSeed;
+  }
   const total = die1 + die2;
 
   const prevCount = state.stats.diceHistogram[total] ?? 0;
   let nextState: GameState = {
     ...state,
-    rngSeed: d2.nextSeed,
+    rngSeed: nextSeed,
     lastRoll: [die1, die2],
     stepId: state.stepId + 1,
+    ...(state.forcedNextRoll ? { forcedNextRoll: null } : {}),
     stats: {
       ...state.stats,
       diceHistogram: {
