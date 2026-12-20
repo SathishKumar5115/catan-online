@@ -439,15 +439,43 @@ export function BoardSvg({
             <pattern
               id="catan-sea-pattern"
               patternUnits="userSpaceOnUse"
-              width="290"
-              height="163"
+              width="580"
+              height="326"
             >
+              {/* 2x2 mirrored tiling eliminates radial-lighting seams while keeping small ~40px wave curls */}
               <image
                 href={seaUrl}
                 x="0"
                 y="0"
                 width="290"
                 height="163"
+                preserveAspectRatio="xMidYMid slice"
+              />
+              <image
+                href={seaUrl}
+                x="-580"
+                y="0"
+                width="290"
+                height="163"
+                transform="scale(-1, 1)"
+                preserveAspectRatio="xMidYMid slice"
+              />
+              <image
+                href={seaUrl}
+                x="0"
+                y="-326"
+                width="290"
+                height="163"
+                transform="scale(1, -1)"
+                preserveAspectRatio="xMidYMid slice"
+              />
+              <image
+                href={seaUrl}
+                x="-580"
+                y="-326"
+                width="290"
+                height="163"
+                transform="scale(-1, -1)"
                 preserveAspectRatio="xMidYMid slice"
               />
             </pattern>

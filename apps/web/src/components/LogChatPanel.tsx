@@ -283,7 +283,11 @@ export function ChatBox({
   const expanded = !collapsible || open;
 
   return (
-    <div className="parchment-panel flex flex-col overflow-hidden">
+    <div
+      className={`parchment-panel flex flex-col overflow-hidden ${
+        !collapsible ? 'h-full border-0 shadow-none' : ''
+      }`}
+    >
       {collapsible && (
         <button
           type="button"

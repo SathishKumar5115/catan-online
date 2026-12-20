@@ -1,13 +1,19 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from '@playwright/test';
 
 const BASE_URL = 'http://127.0.0.1:5179';
 const API_URL = 'http://127.0.0.1:8789';
 const TAG =
   process.env.SCREENSHOT_TAG ||
   (existsSync(resolve(process.cwd(), 'public/art/manifest.json'))
-    ? 'art'
+    ? '3b'
     : 'placeholder');
 const SHOTS_DIR = resolve(process.cwd(), 'e2e/screenshots', TAG);
 mkdirSync(SHOTS_DIR, { recursive: true });
@@ -64,7 +70,12 @@ async function fastForward(
     | 'nearWin'
     | 'gameOver',
   maxSteps = 2000,
-): Promise<{ reached: boolean; steps: number; phase: string; activeSeat: number }> {
+): Promise<{
+  reached: boolean;
+  steps: number;
+  phase: string;
+  activeSeat: number;
+}> {
   const res = await fetch(
     `${API_URL}/api/__test/rooms/${roomCode}/fast-forward`,
     {
@@ -94,6 +105,7 @@ async function createLobbyPlayers(
   options?: {
     fiveSixRule?: 'paired' | 'specialBuild';
     captureHomeLobby?: boolean;
+    turnTimerOff?: boolean;
   },
 ): Promise<{
   roomCode: string;
@@ -132,6 +144,9 @@ async function createLobbyPlayers(
   await host.getByTestId('lobby-join-submit').click();
   await host.getByTestId('lobby-ready-btn').waitFor();
 
+  // Verify Colonist 60s default turn timer in lobby
+  await expect(host.getByTestId('turn-timer-value')).toHaveText('60s');
+
   // Other players join
   for (let i = 1; i < players.length; i++) {
     const p = pages[i]!;
@@ -143,7 +158,7 @@ async function createLobbyPlayers(
   }
 
   if (options?.fiveSixRule && players.length >= 5) {
-    await host.getByTestId('setting-56-rule').selectOption(options.fiveSixRule);
+    await host.getByTestId(`setting-56-${options.fiveSixRule}`).click();
   }
 
   // Everyone clicks Ready
@@ -154,6 +169,17 @@ async function createLobbyPlayers(
   if (options?.captureHomeLobby) {
     await expect(host.getByTestId('lobby-start-btn')).toBeEnabled();
     await snap(host, 'lobby', DESKTOP_SIZES);
+  }
+
+  // Optionally switch timer to Off so multi-viewport screenshot capture never races a 5s auto-roll
+  if (options?.turnTimerOff) {
+    for (let k = 0; k < 5; k++) {
+      const val = (await host.getByTestId('turn-timer-value').textContent())?.trim() ?? '';
+      if (val === 'Off') break;
+      await host.getByTestId('turn-timer-prev').click();
+      await expect(host.getByTestId('turn-timer-value')).not.toHaveText(val);
+    }
+    await expect(host.getByTestId('turn-timer-value')).toHaveText('Off');
   }
 
   await expect(host.getByTestId('lobby-start-btn')).toBeEnabled();
@@ -235,8 +261,42 @@ async function completeDiscardIfNeeded(
   return happened;
 }
 
-test.describe('Catan Online E2E', () => {
-  test('3-player seeded game: setup, roll, chat+reload, bank/player/counter trade, build, dev card, discard+robber+steal, colorblind, end screen + screenshots', async ({
+test.describe('Catan Online Milestone 3b E2E', () => {
+  test('dev-only piece and icon gallery renders cleanly with flat-ended roads', async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await ctx.newPage();
+    try {
+      await page.goto(`${BASE_URL}/dev/gallery`);
+      await page.getByTestId('dev-gallery').waitFor();
+
+      // Verify ZERO round line caps on any road piece
+      const roundRoadLines = await page.evaluate(() => {
+        const roads = document.querySelectorAll('[data-piece="road"]');
+        let bad = 0;
+        for (const r of roads) {
+          for (const el of r.querySelectorAll('*')) {
+            if (el.getAttribute('stroke-linecap') === 'round') bad++;
+          }
+        }
+        return { roadCount: roads.length, bad };
+      });
+      expect(roundRoadLines.roadCount).toBeGreaterThanOrEqual(12);
+      expect(roundRoadLines.bad).toBe(0);
+
+      await page.screenshot({
+        path: resolve(SHOTS_DIR, 'gallery-1280x800.png'),
+        fullPage: true,
+      });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('3-player seeded game: setup, flat roads, roll, chat+reload, side trade non-overlap, counter+confirm, dev card, discard+robber+steal, colorblind, end screen + all screenshots', async ({
     browser,
   }) => {
     const { roomCode, contexts, pages } = await createLobbyPlayers(
@@ -247,7 +307,7 @@ test.describe('Catan Online E2E', () => {
         { name: 'Kiran', color: 'orange' },
       ],
       4242,
-      { captureHomeLobby: true },
+      { captureHomeLobby: true, turnTimerOff: true },
     );
 
     try {
@@ -280,8 +340,30 @@ test.describe('Catan Online E2E', () => {
         await roadPage!.getByTestId('board-confirm-bubble').click();
       }
 
+      // Section 12 check: NO road element uses round line caps on the live board!
+      await expect(
+        pages[0]!.locator('[data-testid="catan-board-svg"] [data-piece="road"]'),
+      ).toHaveCount(6);
+      const boardRoadsCheck = await pages[0]!.evaluate(() => {
+        const roads = document.querySelectorAll(
+          '[data-testid="catan-board-svg"] [data-piece="road"]',
+        );
+        let roundCaps = 0;
+        for (const r of roads) {
+          for (const el of r.querySelectorAll('*')) {
+            if (el.getAttribute('stroke-linecap') === 'round') roundCaps++;
+          }
+        }
+        return { count: roads.length, roundCaps };
+      });
+      expect(boardRoadsCheck.count).toBe(6);
+      expect(boardRoadsCheck.roundCaps).toBe(0);
+
       // 2. Roll dice with production
-      let rollerPage = await findPageWithEnabledButton(pages, 'board-dice-btn');
+      const rollerPage = await findPageWithEnabledButton(
+        pages,
+        'board-dice-btn',
+      );
       expect(rollerPage).not.toBeNull();
       await rollerPage!.getByTestId('board-dice-btn').click();
       await rollerPage!.waitForTimeout(350);
@@ -311,9 +393,10 @@ test.describe('Catan Online E2E', () => {
       await expect(p0.getByTestId('chat-messages-list')).toContainText(
         'Good luck everyone!',
       );
-      await p0.getByTestId('tab-log').click();
+      // Collapse chat back so right column stays clean
+      await p0.getByTestId('tab-chat').click();
 
-      // 4. Bank trade via Trade composer
+      // 4. Bank trade via bottom-left Trade composer
       const ffBank = await fastForward(roomCode, 'canBankTrade', 1500);
       expect(ffBank.reached).toBe(true);
       const bankPage = await findPageWithEnabledButton(
@@ -325,7 +408,6 @@ test.describe('Catan Online E2E', () => {
       await bankPage!.getByTestId('trade-composer').waitFor();
       await snap(bankPage!, 'trade-composer', ALL_FIVE_SIZES);
 
-      // Click first available bank-fill rate button, pick a different receive resource, send bank trade
       const fillBtn = bankPage!
         .locator('[data-testid^="bank-fill-"]')
         .first();
@@ -343,7 +425,7 @@ test.describe('Catan Online E2E', () => {
         'to bank for',
       );
 
-      // 5. Player trade with Counter + Confirm, plus Build & Buy Dev Card
+      // 5. Player trade with Counter + Confirm + Section 12 centre-third non-overlap check!
       const ffTrade = await fastForward(roomCode, 'canTradeAndBuild', 1500);
       expect(ffTrade.reached).toBe(true);
       const activeTradePage = await findPageWithEnabledButton(
@@ -352,7 +434,6 @@ test.describe('Catan Online E2E', () => {
       );
       expect(activeTradePage).not.toBeNull();
 
-      // Open composer, give 1 held card, ask for Any (wildcard) so responder counters!
       await activeTradePage!.getByTestId('action-trade-btn').click();
       await activeTradePage!.getByTestId('trade-composer').waitFor();
       const giveButtons = activeTradePage!
@@ -379,17 +460,36 @@ test.describe('Catan Online E2E', () => {
       ).toBeEnabled();
       await activeTradePage!.getByTestId('trade-players-send-btn').click();
 
-      // Responder sees incoming offer card, captures screenshot, clicks Counter
+      // Responder sees incoming offer card docked top-right (NOT overlapping board centre third!)
       const responderPage = await findPageWithEnabledButton(
         pages,
         'offer-counter-btn',
       );
       expect(responderPage).not.toBeNull();
+
+      const boardBox = await responderPage!
+        .getByTestId('catan-board-container')
+        .boundingBox();
+      const offerBox = await responderPage!
+        .getByTestId('active-offer-card')
+        .boundingBox();
+      expect(boardBox).not.toBeNull();
+      expect(offerBox).not.toBeNull();
+      const centerX1 = boardBox!.x + boardBox!.width / 3;
+      const centerX2 = boardBox!.x + (boardBox!.width * 2) / 3;
+      const centerY1 = boardBox!.y + boardBox!.height / 3;
+      const centerY2 = boardBox!.y + (boardBox!.height * 2) / 3;
+      const overlapsCenterThird =
+        offerBox!.x < centerX2 &&
+        offerBox!.x + offerBox!.width > centerX1 &&
+        offerBox!.y < centerY2 &&
+        offerBox!.y + offerBox!.height > centerY1;
+      expect(overlapsCenterThird).toBe(false);
+
       await snap(responderPage!, 'incoming-offer', ALL_FIVE_SIZES);
 
       await responderPage!.getByTestId('offer-counter-btn').click();
       await responderPage!.getByTestId('trade-composer').waitFor();
-      // Pick 1 card responder holds that is != offeredRes
       const rGiveBtns = responderPage!
         .getByTestId('trade-composer')
         .locator('button[aria-label^="Give 1 "]');
@@ -407,7 +507,6 @@ test.describe('Catan Online E2E', () => {
       ).toBeEnabled();
       await responderPage!.getByTestId('trade-counter-send-btn').click();
 
-      // Active player sees counter-offer with Confirm button, captures screenshot, confirms!
       const confirmCounterBtn = activeTradePage!
         .locator('[data-testid^="offer-confirm-"]')
         .first();
@@ -418,7 +517,7 @@ test.describe('Catan Online E2E', () => {
         'traded',
       );
 
-      // Perform a build or buy dev card if currently enabled
+      // Perform a build or buy dev card
       if (await activeTradePage!.getByTestId('action-road-btn').isEnabled()) {
         await activeTradePage!.getByTestId('action-road-btn').click();
         await activeTradePage!
@@ -454,12 +553,13 @@ test.describe('Catan Online E2E', () => {
       // 6. Development card played via DevCardsSheet
       const ffDev = await fastForward(roomCode, 'hasPlayableDev', 2000);
       if (ffDev.reached) {
-        // Find page with a playable dev card button
         let devPlayerPage: Page | null = null;
         for (const p of pages) {
           await p.keyboard.press('d');
           await p.waitForTimeout(150);
-          const playBtn = p.locator('[data-testid^="play-dev-"]:not([disabled])');
+          const playBtn = p.locator(
+            '[data-testid^="play-dev-"]:not([disabled])',
+          );
           if ((await playBtn.count()) > 0) {
             devPlayerPage = p;
             break;
@@ -493,7 +593,6 @@ test.describe('Catan Online E2E', () => {
       const discardCap = { done: false };
       await completeDiscardIfNeeded(pages, discardCap);
 
-      // Robber move (two-click onto a hex with an adjacent opponent holding cards -> triggers steal picker!)
       const robberPage = await findPageWithSelector(
         pages,
         '[data-testid^="legal-robber-"]',
@@ -512,12 +611,14 @@ test.describe('Catan Online E2E', () => {
       } else if ((await oneVictimHex.count()) > 0) {
         await oneVictimHex.first().click();
       } else {
-        await robberPage!.locator('[data-testid^="legal-robber-"]').first().click();
+        await robberPage!
+          .locator('[data-testid^="legal-robber-"]')
+          .first()
+          .click();
       }
       await robberPage!.getByTestId('board-confirm-bubble').waitFor();
       await robberPage!.getByTestId('board-confirm-bubble').click();
 
-      // Steal picker when 2+ victims share the hex (1 victim auto-steals per engine rule)
       const stealPage = await findPageWithSelector(
         pages,
         '[data-testid="steal-picker"]',
@@ -531,9 +632,8 @@ test.describe('Catan Online E2E', () => {
           .click();
       }
 
-      // 8. Colour-blind palette screenshot
-      await p0.getByTestId('table-menu-btn').click();
-      await p0.getByRole('button', { name: 'Settings' }).click();
+      // 8. Colour-blind palette screenshot (Settings round gear button top-left)
+      await p0.getByTestId('board-settings-btn').click();
       await p0.getByTestId('colorblind-toggle').check();
       await p0.getByRole('button', { name: 'Close settings' }).click();
       await snap(p0, 'colorblind-palette', DESKTOP_SIZES);
@@ -563,19 +663,17 @@ test.describe('Catan Online E2E', () => {
         { name: 'P5', color: 'green' },
       ],
       7001,
-      { fiveSixRule: 'paired' },
+      { fiveSixRule: 'paired', turnTimerOff: true },
     );
 
     try {
       const ff = await fastForward(roomCode, 'setupDone', 300);
       expect(ff.reached).toBe(true);
 
-      // Active P1 rolls (and clears robber if 7) then ends turn -> P2 gets pairedAction!
       const roller = await findPageWithEnabledButton(pages, 'board-dice-btn');
       expect(roller).not.toBeNull();
       await roller!.getByTestId('board-dice-btn').click();
 
-      // If 7 rolled on turn 1, move robber quickly
       const robberP = await findPageWithSelector(
         pages,
         '[data-testid^="legal-robber-"]',
@@ -601,7 +699,6 @@ test.describe('Catan Online E2E', () => {
       expect(endTurnP).not.toBeNull();
       await endTurnP!.getByTestId('action-primary-turn-btn').click();
 
-      // Player 2 now sees "Your build turn" banner and "End build turn" button!
       const p2BannerPage = await findPageWithSelector(
         pages,
         '[data-testid="turn-banner"]',
@@ -615,7 +712,7 @@ test.describe('Catan Online E2E', () => {
 
       await expect(
         p2BannerPage!.getByTestId('action-primary-turn-btn'),
-      ).toContainText('End build turn');
+      ).toHaveAttribute('aria-label', 'End build turn');
       await p2BannerPage!.getByTestId('action-primary-turn-btn').click();
     } finally {
       for (const ctx of contexts) await ctx.close();
@@ -635,14 +732,13 @@ test.describe('Catan Online E2E', () => {
         { name: 'S5', color: 'green' },
       ],
       7002,
-      { fiveSixRule: 'specialBuild' },
+      { fiveSixRule: 'specialBuild', turnTimerOff: true },
     );
 
     try {
       const ff = await fastForward(roomCode, 'setupDone', 300);
       expect(ff.reached).toBe(true);
 
-      // Active player rolls
       const roller = await findPageWithEnabledButton(pages, 'board-dice-btn');
       expect(roller).not.toBeNull();
       await roller!.getByTestId('board-dice-btn').click();
@@ -665,7 +761,6 @@ test.describe('Catan Online E2E', () => {
         }
       }
 
-      // Another player clicks the Special Build flag button
       const flagger = await findPageWithEnabledButton(
         pages,
         'action-special-build-flag-btn',
@@ -674,10 +769,9 @@ test.describe('Catan Online E2E', () => {
       await flagger!.getByTestId('action-special-build-flag-btn').click();
       await expect(
         flagger!.getByTestId('action-special-build-flag-btn'),
-      ).toContainText('Flagged');
+      ).toHaveAttribute('aria-pressed', 'true');
       await snap(flagger!, 'special-build-flag', DESKTOP_SIZES);
 
-      // Active player ends turn -> flagged player enters specialBuild phase!
       const ender = await findPageWithEnabledButton(
         pages,
         'action-primary-turn-btn',
@@ -686,7 +780,7 @@ test.describe('Catan Online E2E', () => {
 
       await expect(
         flagger!.getByTestId('action-primary-turn-btn'),
-      ).toContainText('End special build');
+      ).toHaveAttribute('aria-label', 'End special build');
       await flagger!.getByTestId('action-primary-turn-btn').click();
     } finally {
       for (const ctx of contexts) await ctx.close();
@@ -709,12 +803,12 @@ test.describe('Catan Online E2E', () => {
         { name: 'Desk3', color: 'green' },
       ],
       9101,
+      { turnTimerOff: true },
     );
 
     try {
       const phonePage = pages[0]!;
 
-      // Play setup across phone + desktop using tap on phone and click on desktop
       for (let step = 0; step < 6; step++) {
         const settlePage = await findPageWithSelector(
           pages,
@@ -747,12 +841,11 @@ test.describe('Catan Online E2E', () => {
         }
       }
 
-      // Open Log drawer on phone via tap
+      // Open Log sheet on phone via tap
       await phonePage.getByTestId('drawer-toggle-btn').tap();
       await expect(phonePage.getByTestId('side-drawer')).toBeVisible();
       await phonePage.getByRole('button', { name: 'Close drawer' }).tap();
 
-      // Finish match to End Screen and verify phone displays End Screen cleanly
       const ffEnd = await fastForward(roomCode, 'gameOver', 3500);
       expect(ffEnd.reached).toBe(true);
       await phonePage.getByTestId('end-screen').waitFor({ timeout: 10_000 });
