@@ -1,7 +1,5 @@
 node_modules/
 dist/
-!apps/web/dist/
-!apps/web/dist/index.html
 .wrangler/
 .dev.vars
 .dev.vars.*
@@ -11,3 +9,6 @@ coverage/
 *.tsbuildinfo
 *.log
 .DS_Store
+playwright-report/
+test-results/
+apps/web/e2e/screenshots/

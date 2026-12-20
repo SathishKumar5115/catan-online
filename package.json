@@ -9,12 +9,17 @@
   ],
   "scripts": {
     "dev:server": "npm --workspace @catan/server run dev",
+    "dev:web": "npm --workspace @catan/web run dev",
+    "build:web": "npm --workspace @catan/web run build",
+    "art": "npm --workspace @catan/web run art",
+    "sfx": "npm --workspace @catan/web run sfx",
     "db:migrate:local": "npm --workspace @catan/server run db:migrate:local",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "npm --workspace @catan/web run test:e2e",
     "sim": "npm run typecheck && node --conditions=node-dist scripts/sim.mjs",
     "sim:server": "npm run typecheck && node --conditions=node-dist scripts/sim-server.mjs",
-    "typecheck": "tsc -b packages/shared packages/engine apps/server"
+    "typecheck": "tsc -b packages/shared packages/engine apps/server && npm --workspace @catan/web run typecheck"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
