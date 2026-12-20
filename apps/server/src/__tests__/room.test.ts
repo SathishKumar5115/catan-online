@@ -14,7 +14,7 @@ import {
   isValidRoomCode,
   normalizeRoomCode,
 } from '../room-code.js';
-import { computeAnimationGraceMs, RoomHost } from '../room-host.js';
+import { computeAnimationGraceMs, phaseBaseTimerMs, RoomHost } from '../room-host.js';
 import { MockSocket, TestRoomHarness } from './test-helpers.js';
 
 const COLORS: readonly SeatColor[] = [
@@ -31,9 +31,7 @@ async function setupAndStart(
   seed = 101,
   settings?: {
     fiveSixRule?: 'paired' | 'specialBuild';
-    turnTimer?: null | 60 | 90 | 120;
-    setupTimer?: null | 90;
-    pauseOffersDefault?: boolean;
+    turnTimer?: null | 15 | 30 | 60 | 120;
   },
 ): Promise<{ harness: TestRoomHarness; sockets: MockSocket[] }> {
   const harness = new TestRoomHarness('CATANX', seed);
@@ -130,7 +128,7 @@ describe('RoomHost lobby, settings, host controls, and seat safety', () => {
     // Settings are locked after Start
     await h.send(p1, {
       type: 'UPDATE_SETTINGS',
-      settings: { turnTimer: 90 },
+      settings: { turnTimer: 120 },
     });
     expect(p1.errors.at(-1)?.code).toBe('SETTINGS_LOCKED');
 
@@ -262,16 +260,15 @@ describe('RoomHost timers, animation grace, pause/resume, reconnect, autopilot, 
     ).toBe(1000);
 
     const { harness, sockets } = await setupAndStart(3, 404, {
-      setupTimer: 90,
       turnTimer: 60,
     });
     const hostSock = sockets[0]!;
 
-    // Initial setup deadline = clock + 90s
+    // Initial setupSettlement deadline = 2 * T = 120s
     const initialDeadline = harness.storage.alarmAt!;
-    expect(initialDeadline).toBe(harness.clock + 90_000);
+    expect(initialDeadline).toBe(harness.clock + 120_000);
 
-    // Pause after 30s -> remaining is 60s, alarm cleared
+    // Pause after 30s -> remaining is 90s, alarm cleared
     harness.clock += 30_000;
     await harness.send(hostSock, { type: 'PAUSE' });
     expect(hostSock.latestRoom?.paused).toBe(true);
@@ -282,28 +279,28 @@ describe('RoomHost timers, animation grace, pause/resume, reconnect, autopilot, 
     await harness.host.onAlarm();
     expect(hostSock.latestView?.phase).toBe('setupSettlement');
 
-    // Resume -> deadline restored to clock + 60s!
+    // Resume -> deadline restored to clock + 90s!
     await harness.send(hostSock, { type: 'RESUME' });
     expect(hostSock.latestRoom?.paused).toBe(false);
-    expect(harness.storage.alarmAt).toBe(harness.clock + 60_000);
+    expect(harness.storage.alarmAt).toBe(harness.clock + 90_000);
 
     // Stale alarm test: seat 0 acts before deadline; old alarm firing at old time does nothing
     const seat0 = harness.socketForSeat(0);
     const oldAlarmTime = harness.storage.alarmAt!;
     const firstSettlement = seat0.latestLegal!.actions[0]! as ClientGameAction;
     await harness.send(seat0, { type: 'ACTION', action: firstSettlement });
-    // After setupSettlement build (+1s animation grace), next deadline is clock + 90s + 1s!
-    expect(harness.storage.alarmAt).toBe(harness.clock + 91_000);
+    // After setupSettlement build (+1s animation grace), setupRoad deadline is T/2 + 1s = 31s!
+    expect(harness.storage.alarmAt).toBe(harness.clock + 31_000);
     const stepAfterBuild = seat0.latestView!.stepId;
 
-    // Firing onAlarm at oldAlarmTime (before new deadline) must do nothing!
-    harness.clock = oldAlarmTime;
+    // Firing onAlarm at oldAlarmTime (after advancing only 10s, before 31s) must do nothing!
+    harness.clock += 10_000;
+    expect(harness.clock).toBeLessThan(oldAlarmTime);
     await harness.host.onAlarm();
     expect(seat0.latestView!.stepId).toBe(stepAfterBuild);
 
     // Now clients NEVER act: advance alarms through all remaining setup + multiple turns
     const { harness: autoH, sockets: autoSocks } = await setupAndStart(3, 405, {
-      setupTimer: 90,
       turnTimer: 60,
     });
     for (let step = 0; step < 30; step++) {
@@ -362,7 +359,9 @@ describe('RoomHost timers, animation grace, pause/resume, reconnect, autopilot, 
   });
 
   it('handles disconnect, 60s grace timer, host autopilot toggle, session/rejoin-code reconnect, and DO restart', async () => {
-    const { harness, sockets } = await setupAndStart(4, 505);
+    const { harness, sockets } = await setupAndStart(4, 505, {
+      turnTimer: null,
+    });
     const hostSock = sockets[0]!;
 
     // Finish setup quickly
@@ -841,5 +840,97 @@ describe('RoomHost chat (Section 9)', () => {
     await h.send(p1, { type: 'REMATCH' });
     expect(p1.latestRoom!.stage).toBe('IN_PROGRESS');
     expect(p1.latestRoom!.chat).toEqual([]);
+  });
+});
+
+describe('Colonist scaled phase timers & legacy room migration (Section 10)', () => {
+  it('computes exact scaled phase timers at T = 60, T = 15, and Off (null)', () => {
+    const s60 = { fiveSixRule: 'paired' as const, turnTimer: 60 as const };
+    expect(phaseBaseTimerMs('setupSettlement', s60)).toBe(120_000);
+    expect(phaseBaseTimerMs('setupRoad', s60)).toBe(30_000);
+    expect(phaseBaseTimerMs('beforeRoll', s60)).toBe(5_000);
+    expect(phaseBaseTimerMs('main', s60)).toBe(60_000);
+    expect(phaseBaseTimerMs('pairedAction', s60)).toBe(60_000);
+    expect(phaseBaseTimerMs('specialBuild', s60)).toBe(60_000);
+    expect(phaseBaseTimerMs('discard', s60)).toBe(30_000);
+    expect(phaseBaseTimerMs('moveRobber', s60)).toBe(20_000);
+    expect(phaseBaseTimerMs('steal', s60)).toBe(10_000);
+    expect(phaseBaseTimerMs('freeRoads', s60)).toBe(20_000);
+    expect(phaseBaseTimerMs('lobby', s60)).toBeNull();
+    expect(phaseBaseTimerMs('gameOver', s60)).toBeNull();
+
+    const s15 = { fiveSixRule: 'paired' as const, turnTimer: 15 as const };
+    expect(phaseBaseTimerMs('setupSettlement', s15)).toBe(30_000);
+    expect(phaseBaseTimerMs('setupRoad', s15)).toBe(7_500);
+    expect(phaseBaseTimerMs('beforeRoll', s15)).toBe(5_000); // floor 5s
+    expect(phaseBaseTimerMs('main', s15)).toBe(15_000);
+    expect(phaseBaseTimerMs('pairedAction', s15)).toBe(15_000);
+    expect(phaseBaseTimerMs('specialBuild', s15)).toBe(15_000);
+    expect(phaseBaseTimerMs('discard', s15)).toBe(20_000); // floor 20s
+    expect(phaseBaseTimerMs('moveRobber', s15)).toBe(10_000); // floor 10s
+    expect(phaseBaseTimerMs('steal', s15)).toBe(10_000); // floor 10s
+    expect(phaseBaseTimerMs('freeRoads', s15)).toBe(10_000); // floor 10s
+
+    const sOff = { fiveSixRule: 'paired' as const, turnTimer: null };
+    for (const phase of [
+      'setupSettlement',
+      'setupRoad',
+      'beforeRoll',
+      'main',
+      'pairedAction',
+      'specialBuild',
+      'discard',
+      'moveRobber',
+      'steal',
+      'freeRoads',
+    ] as const) {
+      expect(phaseBaseTimerMs(phase, sOff)).toBeNull();
+    }
+  });
+
+  it('loads legacy stored rooms cleanly (90s -> 60s, null -> null, drops removed settings)', async () => {
+    const h = new TestRoomHarness('LEGACY', 808);
+    await h.joinPlayer('Alice', 'red', 'tok_leg_1');
+    const raw = (await h.storage.get<Record<string, unknown>>('roomSnapshot'))!;
+
+    // Case 1: old room with turnTimer: 90 and legacy fields
+    raw['settings'] = {
+      fiveSixRule: 'specialBuild',
+      turnTimer: 90,
+      setupTimer: 90,
+      quickTimer: 30,
+      pauseOffersDefault: true,
+    };
+    await h.storage.put('roomSnapshot', raw);
+    const reloaded90 = new RoomHost({
+      roomCode: 'LEGACY',
+      storage: h.storage,
+      getConnections: () => [],
+    });
+    await reloaded90.ensureLoaded();
+    expect(reloaded90.getPublicRoomInfoForTest().settings).toEqual({
+      fiveSixRule: 'specialBuild',
+      turnTimer: 60,
+    });
+
+    // Case 2: old room with turnTimer: null stays off
+    raw['settings'] = {
+      fiveSixRule: 'paired',
+      turnTimer: null,
+      setupTimer: null,
+      quickTimer: 30,
+      pauseOffersDefault: false,
+    };
+    await h.storage.put('roomSnapshot', raw);
+    const reloadedOff = new RoomHost({
+      roomCode: 'LEGACY',
+      storage: h.storage,
+      getConnections: () => [],
+    });
+    await reloadedOff.ensureLoaded();
+    expect(reloadedOff.getPublicRoomInfoForTest().settings).toEqual({
+      fiveSixRule: 'paired',
+      turnTimer: null,
+    });
   });
 });

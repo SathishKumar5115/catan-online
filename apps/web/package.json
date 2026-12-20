@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@catan/shared": "*",
+    "@fontsource/nunito": "^5.3.1",
     "@fontsource/plus-jakarta-sans": "^5.1.1",
     "howler": "^2.2.4",
     "motion": "^12.4.7",

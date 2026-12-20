@@ -39,40 +39,62 @@ export const ChatTextSchema = z
   );
 
 export const FiveSixRuleSchema = z.enum(['paired', 'specialBuild']);
+export const TURN_TIMER_OPTIONS = [null, 15, 30, 60, 120] as const;
+export type TurnTimerOption = (typeof TURN_TIMER_OPTIONS)[number];
 export const TurnTimerSchema = z.union([
   z.null(),
+  z.literal(15),
+  z.literal(30),
   z.literal(60),
-  z.literal(90),
   z.literal(120),
 ]);
-export const SetupTimerSchema = z.union([z.null(), z.literal(90)]);
 
 export const RoomSettingsSchema = z.object({
   fiveSixRule: FiveSixRuleSchema,
   turnTimer: TurnTimerSchema,
-  setupTimer: SetupTimerSchema,
-  quickTimer: z.literal(30),
-  pauseOffersDefault: z.boolean(),
 });
 
 export type RoomSettings = z.infer<typeof RoomSettingsSchema>;
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   fiveSixRule: 'paired',
-  turnTimer: null,
-  setupTimer: null,
-  quickTimer: 30,
-  pauseOffersDefault: false,
+  turnTimer: 60,
 };
 
 export const UpdateRoomSettingsSchema = z.object({
   fiveSixRule: FiveSixRuleSchema.optional(),
   turnTimer: TurnTimerSchema.optional(),
-  setupTimer: SetupTimerSchema.optional(),
-  pauseOffersDefault: z.boolean().optional(),
 });
 
 export type UpdateRoomSettings = z.infer<typeof UpdateRoomSettingsSchema>;
+
+/**
+ * Normalizes legacy stored room settings (e.g. Milestone 2 rooms with `turnTimer: 90`
+ * or removed `setupTimer` / `quickTimer` / `pauseOffersDefault` fields) cleanly.
+ */
+export function normalizeRoomSettings(raw: unknown): RoomSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_ROOM_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const fiveSixRule =
+    obj.fiveSixRule === 'specialBuild' ? 'specialBuild' : 'paired';
+  const rawTimer = obj.turnTimer;
+  let turnTimer: TurnTimerOption = DEFAULT_ROOM_SETTINGS.turnTimer;
+  if (rawTimer === null) {
+    turnTimer = null;
+  } else if (
+    rawTimer === 15 ||
+    rawTimer === 30 ||
+    rawTimer === 60 ||
+    rawTimer === 120
+  ) {
+    turnTimer = rawTimer;
+  } else if (rawTimer === 90) {
+    turnTimer = 60;
+  }
+  return { fiveSixRule, turnTimer };
+}
 
 /**
  * Client-supplied action payload inside `{ type: 'ACTION', action }`.

@@ -15,6 +15,7 @@ import {
   MAX_ROOM_MEMBERS,
   MAX_WS_MESSAGE_BYTES,
   MIN_ROOM_MEMBERS,
+  normalizeRoomSettings,
   type AdminRoomPlayerInfo,
   type ClientGameAction,
   type GameAction,
@@ -196,24 +197,31 @@ export function computeAnimationGraceMs(
   return graceMs;
 }
 
-function phaseBaseTimerMs(
+export function phaseBaseTimerMs(
   phase: GameState['phase'],
   settings: RoomSettings,
 ): number | null {
+  const t = settings.turnTimer;
+  if (t === null) return null;
   switch (phase) {
     case 'setupSettlement':
+      return 2 * t * 1000;
     case 'setupRoad':
-      return settings.setupTimer !== null ? settings.setupTimer * 1000 : null;
-    case 'main':
-      return settings.turnTimer !== null ? settings.turnTimer * 1000 : null;
+      return Math.round((t / 2) * 1000);
     case 'beforeRoll':
-    case 'discard':
-    case 'moveRobber':
-    case 'steal':
-    case 'freeRoads':
+      return Math.round(Math.max(5, t / 12) * 1000);
+    case 'main':
     case 'pairedAction':
     case 'specialBuild':
-      return settings.turnTimer !== null ? settings.quickTimer * 1000 : null;
+      return t * 1000;
+    case 'discard':
+      return Math.round(Math.max(20, t / 2) * 1000);
+    case 'moveRobber':
+      return Math.round(Math.max(10, t / 3) * 1000);
+    case 'steal':
+      return Math.round(Math.max(10, t / 6) * 1000);
+    case 'freeRoads':
+      return Math.round(Math.max(10, t / 3) * 1000);
     case 'lobby':
     case 'gameOver':
       return null;
@@ -274,6 +282,7 @@ export class RoomHost {
     if (saved) {
       this.snap = {
         ...saved,
+        settings: normalizeRoomSettings(saved.settings),
         chat: Array.isArray(saved.chat) ? saved.chat : [],
         nextChatId: typeof saved.nextChatId === 'number' ? saved.nextChatId : 1,
       };
@@ -992,7 +1001,7 @@ export class RoomHost {
       ready: false,
       connected: true,
       autopilot: false,
-      pauseOffers: this.snap.settings.pauseOffersDefault,
+      pauseOffers: false,
       sessionToken: meta.sessionToken ?? null,
       rejoinCode: this.generateUniqueRejoinCode(),
       accountId: meta.accountId ?? null,
@@ -1132,29 +1141,13 @@ export class RoomHost {
       return;
     }
 
-    const prevPauseDefault = this.snap.settings.pauseOffersDefault;
     this.snap.settings = {
       ...this.snap.settings,
       ...(patch.fiveSixRule !== undefined
         ? { fiveSixRule: patch.fiveSixRule }
         : {}),
       ...(patch.turnTimer !== undefined ? { turnTimer: patch.turnTimer } : {}),
-      ...(patch.setupTimer !== undefined
-        ? { setupTimer: patch.setupTimer }
-        : {}),
-      ...(patch.pauseOffersDefault !== undefined
-        ? { pauseOffersDefault: patch.pauseOffersDefault }
-        : {}),
     };
-
-    if (
-      patch.pauseOffersDefault !== undefined &&
-      patch.pauseOffersDefault !== prevPauseDefault
-    ) {
-      for (const m of this.snap.members) {
-        m.pauseOffers = patch.pauseOffersDefault;
-      }
-    }
 
     await this.persist();
     this.broadcastAll();
@@ -1268,9 +1261,7 @@ export class RoomHost {
       ...m,
       seat: idx,
       autopilot: false,
-      pauseOffers: isRematch
-        ? this.snap.settings.pauseOffersDefault
-        : m.pauseOffers,
+      pauseOffers: isRematch ? false : m.pauseOffers,
     }));
 
     const seats = this.snap.members.length;
@@ -1680,12 +1671,14 @@ export class RoomHost {
       const prevEntry = prevDeadlines[seat];
 
       if (
-        gs.phase === 'main' &&
-        prevPhase === 'main' &&
+        (gs.phase === 'main' ||
+          gs.phase === 'pairedAction' ||
+          gs.phase === 'specialBuild') &&
+        prevPhase === gs.phase &&
         gs.turnNumber === prevTurnNumber &&
         prevEntry
       ) {
-        // Same turn's main phase: keep running deadline + animation grace.
+        // Same turn's running phase: keep running deadline + animation grace.
         nextDeadlines[seat] = {
           deadlineAt: prevEntry.deadlineAt + animationGraceMs,
           stepId: gs.stepId,
