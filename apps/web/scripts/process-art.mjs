@@ -489,7 +489,7 @@ export async function processAllArt({
     'card',
     RESOURCE_SHEET_NAMES,
     [160, 320],
-    { mode: 'corner', colorDist: 34, transparentBg: true },
+    { mode: 'corner', colorDist: 65, transparentBg: true },
   );
   fileCount += RESOURCE_SHEET_NAMES.length * 2;
 

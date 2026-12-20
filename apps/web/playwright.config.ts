@@ -6,7 +6,7 @@ const executablePath =
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 120_000,
+  timeout: 180_000,
   fullyParallel: false,
   workers: 1,
   use: {
@@ -21,14 +21,22 @@ export default defineConfig({
       },
     },
   },
-  webServer: {
-    command: 'npx vite --host 127.0.0.1 --port 5179 --strictPort',
-    url: 'http://127.0.0.1:5179',
-    reuseExistingServer: false,
-    timeout: 30_000,
-    env: {
-      ...process.env,
-      VITE_API_TARGET: process.env.VITE_API_TARGET || 'http://127.0.0.1:8789',
+  webServer: [
+    {
+      command: 'node e2e/start-local-wrangler.mjs',
+      url: 'http://127.0.0.1:8789/api/health',
+      reuseExistingServer: false,
+      timeout: 60_000,
     },
-  },
+    {
+      command: 'npx vite --host 127.0.0.1 --port 5179 --strictPort',
+      url: 'http://127.0.0.1:5179',
+      reuseExistingServer: false,
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        VITE_API_TARGET: 'http://127.0.0.1:8789',
+      },
+    },
+  ],
 });

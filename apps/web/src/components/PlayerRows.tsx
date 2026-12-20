@@ -154,8 +154,10 @@ export function PlayerRowCard({
       {/* Stat counters */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1.5 text-[11px] font-bold text-slate-600">
         <div className="flex items-center gap-2.5">
-          <span title="Resource cards">
-            🃏{' '}
+          <span title="Resource cards" className="inline-flex items-center gap-1">
+            <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true">
+              <rect x="1" y="1" width="10" height="12" rx="2" fill="#FEF3C7" stroke="#475569" strokeWidth="1.4" />
+            </svg>
             <span
               className={
                 p.resourceCount >= 8 ? 'font-extrabold text-red-600' : 'text-slate-900'
@@ -164,14 +166,24 @@ export function PlayerRowCard({
               {p.resourceCount}
             </span>
           </span>
-          <span title="Development cards">
-            📜 <span className="text-slate-900">{p.devCardCount}</span>
+          <span title="Development cards" className="inline-flex items-center gap-1">
+            <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true">
+              <rect x="1" y="1" width="10" height="12" rx="2" fill="#EDE9FE" stroke="#6D28D9" strokeWidth="1.4" />
+              <circle cx="6" cy="7" r="2" fill="#6D28D9" />
+            </svg>
+            <span className="text-slate-900">{p.devCardCount}</span>
           </span>
-          <span title="Knights played">
-            ⚔ <span className="text-slate-900">{p.knightsPlayed}</span>
+          <span title="Knights played" className="inline-flex items-center gap-1">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 10L9 3M7 2l3 3M2 8l2 2" stroke="#334155" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <span className="text-slate-900">{p.knightsPlayed}</span>
           </span>
-          <span title="Longest road length">
-            ━ <span className="text-slate-900">{p.longestRoadLength}</span>
+          <span title="Longest road length" className="inline-flex items-center gap-1">
+            <svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
+              <path d="M1 7L5 3L9 7L13 3" fill="none" stroke="#92400E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="text-slate-900">{p.longestRoadLength}</span>
           </span>
         </div>
 
@@ -291,11 +303,14 @@ export function PhonePlayerStrip({
                 {pts}
               </span>
               <span
-                className={`text-[11px] ${
+                className={`inline-flex items-center gap-0.5 text-[11px] ${
                   p.resourceCount >= 8 ? 'text-red-600' : 'text-slate-600'
                 }`}
               >
-                🃏{p.resourceCount}
+                <svg width="10" height="12" viewBox="0 0 12 14" aria-hidden="true">
+                  <rect x="1" y="1" width="10" height="12" rx="2" fill="#FEF3C7" stroke="#475569" strokeWidth="1.5" />
+                </svg>
+                {p.resourceCount}
               </span>
               {isP2 && (
                 <span className="rounded bg-indigo-600 px-1 text-[9px] text-white">

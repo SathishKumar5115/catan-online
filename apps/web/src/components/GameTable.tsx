@@ -1185,10 +1185,10 @@ export function GameTable({
               </div>
             )}
 
-            {/* Floating Dice: bottom-right on laptop/tablet, bottom-left on phone */}
+            {/* Floating Dice: bottom-right on laptop/tablet (clear of zoom buttons), bottom-left on phone */}
             <div
               className={`absolute bottom-3 z-10 ${
-                isPhone ? 'left-3' : 'right-16'
+                isPhone ? 'left-3' : 'right-28'
               }`}
             >
               <DiceWidget

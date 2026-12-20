@@ -748,27 +748,38 @@ export function BoardSvg({
                 )}
 
                 {/* Legal robber target glow */}
-                {isLegalRobber && (
-                  <g
-                    data-board-interactive="true"
-                    data-testid={`legal-robber-${hex.id}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Move robber to ${hex.terrain} ${hex.token ?? 'desert'}`}
-                    className="cursor-pointer"
-                    onClick={() => activateTarget('robber', hex.id)}
-                    onKeyDown={(e) => onSpotKeyDown(e, 'robber', hex.id)}
-                  >
-                    <polygon
-                      points={ptsStr}
-                      fill="#F59E0B"
-                      fillOpacity="0.24"
-                      stroke="#FEF08A"
-                      strokeWidth="3.5"
-                      className={reduceMotion ? undefined : 'catan-legal-pulse'}
-                    />
-                  </g>
-                )}
+                {isLegalRobber && (() => {
+                  const corners = view.board.topology.hexCorners[hex.id] ?? [];
+                  const victimSeats = new Set<number>();
+                  for (const cid of corners) {
+                    const b = view.buildings[cid];
+                    if (!b || b.seat === view.self?.seat) continue;
+                    const pl = view.players.find((p) => p.seat === b.seat);
+                    if (pl && pl.resourceCount > 0) victimSeats.add(b.seat);
+                  }
+                  return (
+                    <g
+                      data-board-interactive="true"
+                      data-testid={`legal-robber-${hex.id}`}
+                      data-victim-count={String(victimSeats.size)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Move robber to ${hex.terrain} ${hex.token ?? 'desert'}`}
+                      className="cursor-pointer"
+                      onClick={() => activateTarget('robber', hex.id)}
+                      onKeyDown={(e) => onSpotKeyDown(e, 'robber', hex.id)}
+                    >
+                      <polygon
+                        points={ptsStr}
+                        fill="#F59E0B"
+                        fillOpacity="0.24"
+                        stroke="#FEF08A"
+                        strokeWidth="3.5"
+                        className={reduceMotion ? undefined : 'catan-legal-pulse'}
+                      />
+                    </g>
+                  );
+                })()}
               </g>
             );
           })}

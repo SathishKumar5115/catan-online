@@ -24,22 +24,18 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
-/* Pulse animation for legal board targets */
+/* Pulse animation for legal board targets (opacity-only keeps SVG hit bounds rock-steady) */
 @keyframes catan-pulse {
   0%, 100% {
-    opacity: 0.72;
-    transform: scale(1);
+    opacity: 0.62;
   }
   50% {
     opacity: 1;
-    transform: scale(1.12);
   }
 }
 
 .catan-legal-pulse {
   animation: catan-pulse 1.35s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
 }
 
 @keyframes catan-hex-flash {

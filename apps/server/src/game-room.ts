@@ -123,7 +123,15 @@ export class GameRoom extends Server<Env> {
       url.pathname.endsWith('/internal/test-fast-forward')
     ) {
       const body = (await request.json()) as {
-        target: 'discard' | 'mainWithResources' | 'nearWin' | 'gameOver';
+        target:
+          | 'setupDone'
+          | 'discard'
+          | 'canTradeAndBuild'
+          | 'canBankTrade'
+          | 'hasPlayableDev'
+          | 'mainWithResources'
+          | 'nearWin'
+          | 'gameOver';
         maxSteps?: number;
       };
       const result = await this.getHost().fastForwardForTest(body);

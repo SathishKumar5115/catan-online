@@ -1,0 +1,132 @@
+{
+  "generatedAt": "2026-12-20T13:49:17.296Z",
+  "tiles": {
+    "forest": {
+      "256": "/art/tile-forest-256.webp",
+      "512": "/art/tile-forest-512.webp"
+    },
+    "pasture": {
+      "256": "/art/tile-pasture-256.webp",
+      "512": "/art/tile-pasture-512.webp"
+    },
+    "fields": {
+      "256": "/art/tile-fields-256.webp",
+      "512": "/art/tile-fields-512.webp"
+    },
+    "hills": {
+      "256": "/art/tile-hills-256.webp",
+      "512": "/art/tile-hills-512.webp"
+    },
+    "mountains": {
+      "256": "/art/tile-mountains-256.webp",
+      "512": "/art/tile-mountains-512.webp"
+    },
+    "desert": {
+      "256": "/art/tile-desert-256.webp",
+      "512": "/art/tile-desert-512.webp"
+    }
+  },
+  "robber": {
+    "128": "/art/robber-128.webp",
+    "256": "/art/robber-256.webp"
+  },
+  "sea": {
+    "1920": "/art/sea-1920.webp"
+  },
+  "harbors": {
+    "generic": {
+      "96": "/art/harbor-generic-96.webp",
+      "192": "/art/harbor-generic-192.webp"
+    },
+    "wool": {
+      "96": "/art/harbor-wool-96.webp",
+      "192": "/art/harbor-wool-192.webp"
+    },
+    "grain": {
+      "96": "/art/harbor-grain-96.webp",
+      "192": "/art/harbor-grain-192.webp"
+    },
+    "brick": {
+      "96": "/art/harbor-brick-96.webp",
+      "192": "/art/harbor-brick-192.webp"
+    },
+    "ore": {
+      "96": "/art/harbor-ore-96.webp",
+      "192": "/art/harbor-ore-192.webp"
+    },
+    "lumber": {
+      "96": "/art/harbor-lumber-96.webp",
+      "192": "/art/harbor-lumber-192.webp"
+    }
+  },
+  "devCards": {
+    "knight": {
+      "160": "/art/dev-knight-160.webp",
+      "320": "/art/dev-knight-320.webp"
+    },
+    "roadBuilding": {
+      "160": "/art/dev-roadBuilding-160.webp",
+      "320": "/art/dev-roadBuilding-320.webp"
+    },
+    "yearOfPlenty": {
+      "160": "/art/dev-yearOfPlenty-160.webp",
+      "320": "/art/dev-yearOfPlenty-320.webp"
+    },
+    "monopoly": {
+      "160": "/art/dev-monopoly-160.webp",
+      "320": "/art/dev-monopoly-320.webp"
+    }
+  },
+  "vpCards": {
+    "vp-1": {
+      "160": "/art/vp-vp-1-160.webp",
+      "320": "/art/vp-vp-1-320.webp"
+    },
+    "vp-2": {
+      "160": "/art/vp-vp-2-160.webp",
+      "320": "/art/vp-vp-2-320.webp"
+    },
+    "vp-3": {
+      "160": "/art/vp-vp-3-160.webp",
+      "320": "/art/vp-vp-3-320.webp"
+    },
+    "vp-4": {
+      "160": "/art/vp-vp-4-160.webp",
+      "320": "/art/vp-vp-4-320.webp"
+    },
+    "vp-5": {
+      "160": "/art/vp-vp-5-160.webp",
+      "320": "/art/vp-vp-5-320.webp"
+    }
+  },
+  "resourceCards": {
+    "lumber": {
+      "160": "/art/card-lumber-160.webp",
+      "320": "/art/card-lumber-320.webp"
+    },
+    "brick": {
+      "160": "/art/card-brick-160.webp",
+      "320": "/art/card-brick-320.webp"
+    },
+    "wool": {
+      "160": "/art/card-wool-160.webp",
+      "320": "/art/card-wool-320.webp"
+    },
+    "grain": {
+      "160": "/art/card-grain-160.webp",
+      "320": "/art/card-grain-320.webp"
+    },
+    "ore": {
+      "160": "/art/card-ore-160.webp",
+      "320": "/art/card-ore-320.webp"
+    },
+    "dev-generic": {
+      "160": "/art/card-dev-generic-160.webp",
+      "320": "/art/card-dev-generic-320.webp"
+    },
+    "card-back": {
+      "160": "/art/card-card-back-160.webp",
+      "320": "/art/card-card-back-320.webp"
+    }
+  }
+}

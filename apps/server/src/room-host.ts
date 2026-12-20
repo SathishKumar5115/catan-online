@@ -369,19 +369,75 @@ export class RoomHost {
    * deterministically without clicking through 100+ random turns.
    */
   async fastForwardForTest(opts: {
-    target: 'discard' | 'mainWithResources' | 'nearWin' | 'gameOver';
+    target:
+      | 'setupDone'
+      | 'discard'
+      | 'canTradeAndBuild'
+      | 'canBankTrade'
+      | 'hasPlayableDev'
+      | 'mainWithResources'
+      | 'nearWin'
+      | 'gameOver';
     maxSteps?: number;
-  }): Promise<{ reached: boolean; steps: number; phase: string }> {
+  }): Promise<{ reached: boolean; steps: number; phase: string; activeSeat: number }> {
     await this.ensureLoaded();
-    const maxSteps = Math.min(opts.maxSteps ?? 1200, 4000);
+    const maxSteps = Math.min(opts.maxSteps ?? 1600, 5000);
     let steps = 0;
     let botSeed = (this.snap.roomSeed ^ 0x9e3779b9) >>> 0 || 12345;
 
     const matchesTarget = (gs: GameState): boolean => {
       if (opts.target === 'gameOver') return gs.phase === 'gameOver';
+      if (opts.target === 'setupDone') {
+        return gs.phase === 'beforeRoll';
+      }
       if (opts.target === 'discard') {
         return (
           gs.phase === 'discard' && Object.keys(gs.pendingDiscards).length > 0
+        );
+      }
+      if (opts.target === 'canBankTrade') {
+        if (gs.phase !== 'main') return false;
+        const la = legalActions(gs, gs.activeSeat);
+        return la.actions.some((a) => a.type === 'BANK_TRADE');
+      }
+      if (opts.target === 'canTradeAndBuild') {
+        if (gs.phase !== 'main') return false;
+        const la = legalActions(gs, gs.activeSeat);
+        const canBuild = la.actions.some(
+          (a) =>
+            a.type === 'PLACE_ROAD' ||
+            a.type === 'PLACE_SETTLEMENT' ||
+            a.type === 'UPGRADE_CITY',
+        );
+        const canBuy = la.actions.some((a) => a.type === 'BUY_DEV_CARD');
+        const active = gs.players[gs.activeSeat]!;
+        const othersHaveCards = gs.players.some(
+          (p) =>
+            p.seat !== gs.activeSeat &&
+            p.resources.lumber +
+              p.resources.brick +
+              p.resources.wool +
+              p.resources.grain +
+              p.resources.ore >=
+              2,
+        );
+        const activeTotal =
+          active.resources.lumber +
+          active.resources.brick +
+          active.resources.wool +
+          active.resources.grain +
+          active.resources.ore;
+        return (canBuild || canBuy) && othersHaveCards && activeTotal >= 3;
+      }
+      if (opts.target === 'hasPlayableDev') {
+        if (gs.phase !== 'main' && gs.phase !== 'beforeRoll') return false;
+        const la = legalActions(gs, gs.activeSeat);
+        return la.actions.some(
+          (a) =>
+            a.type === 'PLAY_KNIGHT' ||
+            a.type === 'PLAY_ROAD_BUILDING' ||
+            a.type === 'PLAY_YEAR_OF_PLENTY' ||
+            a.type === 'PLAY_MONOPOLY',
         );
       }
       if (opts.target === 'mainWithResources') {
@@ -442,6 +498,7 @@ export class RoomHost {
       reached: this.snap.gameState ? matchesTarget(this.snap.gameState) : false,
       steps,
       phase: this.snap.gameState?.phase ?? this.snap.stage,
+      activeSeat: this.snap.gameState?.activeSeat ?? -1,
     };
   }
 
