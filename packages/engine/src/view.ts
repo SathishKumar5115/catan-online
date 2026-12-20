@@ -12,6 +12,27 @@ import {
 } from '@catan/shared';
 import { computeLongestRoadLength } from './awards.js';
 
+const roadLengthsCache = new WeakMap<
+  object,
+  WeakMap<object, readonly number[]>
+>();
+
+function getCachedRoadLengths(state: GameState): readonly number[] {
+  let byBuildings = roadLengthsCache.get(state.roads);
+  if (byBuildings) {
+    const cached = byBuildings.get(state.buildings);
+    if (cached) return cached;
+  } else {
+    byBuildings = new WeakMap();
+    roadLengthsCache.set(state.roads, byBuildings);
+  }
+  const lengths = state.players.map((p) =>
+    computeLongestRoadLength(state, p.seat),
+  );
+  byBuildings.set(state.buildings, lengths);
+  return lengths;
+}
+
 function projectLogEntry(
   entry: GameLogEntry,
   viewer: number | 'spectator',
@@ -62,6 +83,7 @@ export function projectStateForPlayer(
     state.phase === 'main' ||
     state.phase === 'pairedAction';
 
+  const roadLengths = getCachedRoadLengths(state);
   const players: PublicPlayerView[] = state.players.map((p) => {
     const base: PublicPlayerView = {
       seat: p.seat,
@@ -70,7 +92,7 @@ export function projectStateForPlayer(
       knightsPlayed: p.knightsPlayed,
       piecesLeft: { ...p.piecesLeft },
       publicPoints: p.publicPoints,
-      longestRoadLength: computeLongestRoadLength(state, p.seat),
+      longestRoadLength: roadLengths[p.seat]!,
       specialBuildFlag: p.specialBuildFlag,
     };
     if (isGameOver) {

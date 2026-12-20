@@ -1,0 +1,380 @@
+import { z } from 'zod';
+import {
+  DisplayNameSchema,
+  SeatColorSchema,
+  type SeatColor,
+} from './accounts.js';
+import {
+  ResourceMapSchema,
+  ResourceSchema,
+  SeatSchema,
+  StepIdSchema,
+  TradeResponseInputSchema,
+  type LegalActionsResult,
+} from './actions.js';
+import type { FiveSixRule } from './constants.js';
+import type { PlayerView } from './types.js';
+
+export const MAX_WS_MESSAGE_BYTES = 8 * 1024; // 8 KB
+export const MAX_ROOM_MEMBERS = 6;
+export const MIN_ROOM_MEMBERS = 3;
+
+export const FiveSixRuleSchema = z.enum(['paired', 'specialBuild']);
+export const TurnTimerSchema = z.union([
+  z.null(),
+  z.literal(60),
+  z.literal(90),
+  z.literal(120),
+]);
+export const SetupTimerSchema = z.union([z.null(), z.literal(90)]);
+
+export const RoomSettingsSchema = z.object({
+  fiveSixRule: FiveSixRuleSchema,
+  turnTimer: TurnTimerSchema,
+  setupTimer: SetupTimerSchema,
+  quickTimer: z.literal(30),
+  pauseOffersDefault: z.boolean(),
+});
+
+export type RoomSettings = z.infer<typeof RoomSettingsSchema>;
+
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
+  fiveSixRule: 'paired',
+  turnTimer: null,
+  setupTimer: null,
+  quickTimer: 30,
+  pauseOffersDefault: false,
+};
+
+export const UpdateRoomSettingsSchema = z.object({
+  fiveSixRule: FiveSixRuleSchema.optional(),
+  turnTimer: TurnTimerSchema.optional(),
+  setupTimer: SetupTimerSchema.optional(),
+  pauseOffersDefault: z.boolean().optional(),
+});
+
+export type UpdateRoomSettings = z.infer<typeof UpdateRoomSettingsSchema>;
+
+/**
+ * Client-supplied action payload inside `{ type: 'ACTION', action }`.
+ * `seat` is optional and ALWAYS overwritten by the server from the connection's seat.
+ */
+export const ClientGameActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('PLACE_SETTLEMENT'),
+    seat: SeatSchema.optional(),
+    cornerId: z.string().min(1),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PLACE_ROAD'),
+    seat: SeatSchema.optional(),
+    edgeId: z.string().min(1),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('UPGRADE_CITY'),
+    seat: SeatSchema.optional(),
+    cornerId: z.string().min(1),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('BUY_DEV_CARD'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('ROLL_DICE'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('DISCARD'),
+    seat: SeatSchema.optional(),
+    cards: ResourceMapSchema,
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('MOVE_ROBBER'),
+    seat: SeatSchema.optional(),
+    hexId: z.string().min(1),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('STEAL'),
+    seat: SeatSchema.optional(),
+    victimSeat: SeatSchema,
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PLAY_KNIGHT'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PLAY_ROAD_BUILDING'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PLAY_YEAR_OF_PLENTY'),
+    seat: SeatSchema.optional(),
+    resources: z.array(ResourceSchema).min(1).max(2),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PLAY_MONOPOLY'),
+    seat: SeatSchema.optional(),
+    resource: ResourceSchema,
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('BANK_TRADE'),
+    seat: SeatSchema.optional(),
+    give: ResourceSchema,
+    receive: ResourceSchema,
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('PROPOSE_TRADE'),
+    seat: SeatSchema.optional(),
+    give: ResourceMapSchema,
+    ask: ResourceMapSchema,
+    askWildcard: z.number().int().min(0).default(0),
+    toSeats: z.array(SeatSchema).optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('RESPOND_TRADE'),
+    seat: SeatSchema.optional(),
+    offerId: z.string().min(1),
+    response: TradeResponseInputSchema,
+  }),
+  z.object({
+    type: z.literal('CONFIRM_TRADE'),
+    seat: SeatSchema.optional(),
+    offerId: z.string().min(1),
+    partnerSeat: SeatSchema,
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('CANCEL_TRADE'),
+    seat: SeatSchema.optional(),
+    offerId: z.string().min(1),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('END_TURN'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('END_PAIRED_ACTION'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+  z.object({
+    type: z.literal('FLAG_SPECIAL_BUILD'),
+    seat: SeatSchema.optional(),
+  }),
+  z.object({
+    type: z.literal('UNFLAG_SPECIAL_BUILD'),
+    seat: SeatSchema.optional(),
+  }),
+  z.object({
+    type: z.literal('END_SPECIAL_BUILD'),
+    seat: SeatSchema.optional(),
+    stepId: StepIdSchema,
+  }),
+]);
+
+export type ClientGameAction = z.infer<typeof ClientGameActionSchema>;
+
+export const ClientMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('HELLO'),
+    sessionToken: z.string().trim().min(6).max(128).optional(),
+    rejoinCode: z.string().trim().min(4).max(16).optional(),
+  }),
+  z.object({
+    type: z.literal('JOIN'),
+    name: DisplayNameSchema,
+    color: SeatColorSchema,
+  }),
+  z.object({
+    type: z.literal('LEAVE'),
+  }),
+  z.object({
+    type: z.literal('KICK'),
+    memberId: z.string().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('UPDATE_SETTINGS'),
+    settings: UpdateRoomSettingsSchema,
+  }),
+  z.object({
+    type: z.literal('TOGGLE_READY'),
+    ready: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('START'),
+  }),
+  z.object({
+    type: z.literal('ACTION'),
+    action: ClientGameActionSchema,
+  }),
+  z.object({
+    type: z.literal('SET_PAUSE_OFFERS'),
+    paused: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('PAUSE'),
+  }),
+  z.object({
+    type: z.literal('RESUME'),
+  }),
+  z.object({
+    type: z.literal('SET_AUTOPILOT'),
+    seat: SeatSchema,
+    enabled: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('END_GAME'),
+  }),
+  z.object({
+    type: z.literal('REMATCH'),
+  }),
+  z.object({
+    type: z.literal('SYNC'),
+  }),
+  z.object({
+    type: z.literal('PING'),
+    ts: z.number().finite().optional(),
+  }),
+]);
+
+export type ClientMessage = z.infer<typeof ClientMessageSchema>;
+
+export type RoomStage =
+  | 'LOBBY'
+  | 'IN_PROGRESS'
+  | 'GAME_OVER'
+  | 'ENDED_BY_HOST'
+  | 'CLOSED'
+  | 'EXPIRED';
+
+export interface PublicRoomMember {
+  readonly memberId: string;
+  readonly name: string;
+  readonly color: SeatColor;
+  readonly seat: number | null;
+  readonly isHost: boolean;
+  readonly ready: boolean;
+  readonly connected: boolean;
+  readonly autopilot: boolean;
+  readonly pauseOffers: boolean;
+  readonly isLoggedIn: boolean;
+}
+
+export interface RoomSystemNotice {
+  readonly id: number;
+  readonly at: number;
+  readonly seat: number | null;
+  readonly message: string;
+}
+
+export interface PublicRoomInfo {
+  readonly roomCode: string;
+  readonly stage: RoomStage;
+  readonly settings: RoomSettings;
+  readonly showFiveSixRule: boolean;
+  readonly canStart: boolean;
+  readonly startDisabledReason: string | null;
+  readonly paused: boolean;
+  readonly spectatorCount: number;
+  readonly members: readonly PublicRoomMember[];
+  readonly notices: readonly RoomSystemNotice[];
+}
+
+export interface ViewerIdentity {
+  readonly memberId: string | null;
+  readonly seat: number | null;
+  readonly isHost: boolean;
+  readonly isSpectator: boolean;
+  readonly rejoinCode: string | null;
+}
+
+export interface SeatDeadlineInfo {
+  readonly seat: number;
+  readonly deadlineAt: number;
+  readonly remainingMs: number;
+}
+
+export interface RoomDeadlineInfo {
+  readonly nextAt: number | null;
+  readonly paused: boolean;
+  readonly seats: readonly SeatDeadlineInfo[];
+}
+
+export type ServerMessage =
+  | {
+      readonly type: 'ROOM';
+      readonly room: PublicRoomInfo;
+      readonly you: ViewerIdentity;
+    }
+  | {
+      readonly type: 'STATE';
+      readonly view: PlayerView;
+      readonly legal: LegalActionsResult | null;
+      readonly room: PublicRoomInfo;
+      readonly you: ViewerIdentity;
+      readonly deadline: RoomDeadlineInfo | null;
+    }
+  | {
+      readonly type: 'ACTION_REJECTED';
+      readonly error: string;
+      readonly stepId: number;
+    }
+  | {
+      readonly type: 'ERROR';
+      readonly code: string;
+      readonly error: string;
+    }
+  | {
+      readonly type: 'PONG';
+      readonly ts?: number;
+      readonly serverTime: number;
+    };
+
+export const ServerMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('ROOM'),
+    room: z.unknown(),
+    you: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('STATE'),
+    view: z.unknown(),
+    legal: z.unknown(),
+    room: z.unknown(),
+    you: z.unknown(),
+    deadline: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('ACTION_REJECTED'),
+    error: z.string(),
+    stepId: z.number().int().min(0),
+  }),
+  z.object({
+    type: z.literal('ERROR'),
+    code: z.string(),
+    error: z.string(),
+  }),
+  z.object({
+    type: z.literal('PONG'),
+    ts: z.number().optional(),
+    serverTime: z.number(),
+  }),
+]);
+
+export type { FiveSixRule };

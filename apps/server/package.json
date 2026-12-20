@@ -1,0 +1,30 @@
+{
+  "name": "@catan/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server-sim": {
+      "node-dist": "./dist/server-sim.js",
+      "types": "./src/server-sim.ts",
+      "default": "./src/server-sim.ts"
+    }
+  },
+  "scripts": {
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply catan-online-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply catan-online-db --remote",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@catan/engine": "*",
+    "@catan/shared": "*",
+    "partyserver": "^0.5.10",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "wrangler": "^4.10.0"
+  }
+}
