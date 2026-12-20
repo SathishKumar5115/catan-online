@@ -158,3 +158,10 @@ export function randomPreferredColor(): SeatColor {
   crypto.getRandomValues(buf);
   return SEAT_COLORS[buf[0]! % SEAT_COLORS.length]!;
 }
+
+/** Matches Night of the Ninja's avatar_standee range (1..11) for shared `users` inserts. */
+export function randomStandeeId(): number {
+  const buf = new Uint8Array(1);
+  crypto.getRandomValues(buf);
+  return (buf[0]! % 11) + 1;
+}

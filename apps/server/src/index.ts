@@ -6,8 +6,11 @@ export { GameRoom };
 
 export interface Env {
   GAME_ROOM: DurableObjectNamespace<GameRoom>;
+  /** Shared Night of the Ninja accounts D1 database (`night-of-the-ninja-db`). Never migrate from Catan. */
+  ACCOUNTS?: D1Database;
+  /** Catan-only D1 database (`catan-online-db`). */
   DB?: D1Database;
-  /** Configured via Cloudflare secret (`wrangler secret put ADMIN_USERNAME`); never hardcoded */
+  /** Configured via Cloudflare secret (`wrangler secret put ADMIN_USERNAME`); set to match Night of the Ninja's. */
   ADMIN_USERNAME?: string;
   /** Static SPA bundle served from apps/web/dist */
   ASSETS?: Fetcher;
@@ -16,6 +19,7 @@ export interface Env {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const apiResponse = await handleApiRequest(request, {
+      ACCOUNTS: env.ACCOUNTS,
       DB: env.DB,
       ADMIN_USERNAME: env.ADMIN_USERNAME,
       onInitRoom: async (roomCode: string) => {

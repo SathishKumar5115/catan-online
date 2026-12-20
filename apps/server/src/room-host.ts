@@ -33,7 +33,7 @@ import {
 import type {
   MatchRecordCommit,
   MatchSeatStatCommit,
-} from './accounts-service.js';
+} from './catan-profile-service.js';
 import { generateMemberId } from './password.js';
 import { generateRejoinCode, normalizeRejoinCode } from './room-code.js';
 import type {
@@ -1422,6 +1422,7 @@ export class RoomHost {
         return {
           seat: p.seat,
           accountId: member?.accountId ?? null,
+          displayName: member?.name ?? `Seat ${p.seat + 1}`,
           finalPoints: p.totalPoints,
           victoryPointCards: vpCards,
           longestRoad: gs.longestRoad.holder === p.seat,

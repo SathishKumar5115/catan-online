@@ -1,10 +1,21 @@
-import { MAX_ROOM_MEMBERS, type LeaderboardSort } from '@catan/shared';
-import { AccountsService, type D1LikeDatabase } from './accounts-service.js';
+import {
+  MAX_ROOM_MEMBERS,
+  UpdateProfileRequestSchema,
+  type AuthUser,
+  type LeaderboardSort,
+} from '@catan/shared';
+import {
+  AccountsService,
+  type AccountIdentity,
+  type D1LikeDatabase,
+} from './accounts-service.js';
+import { CatanProfileService } from './catan-profile-service.js';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
   getSessionTokenFromRequest,
 } from './cookies.js';
+import { randomPreferredColor } from './password.js';
 import {
   generateRoomCode,
   isValidRoomCode,
@@ -13,6 +24,9 @@ import {
 import { RoomRegistryService } from './room-registry.js';
 
 export interface ApiEnv {
+  /** Shared Night of the Ninja accounts D1 database (reads/writes users, sessions, login_rate_limits only). */
+  ACCOUNTS?: D1LikeDatabase;
+  /** Catan-only D1 database (catan_profiles, catan_matches, catan_match_players, catan_player_stats, active_rooms, active_room_members). */
   DB?: D1LikeDatabase;
   ADMIN_USERNAME?: string;
   /** Optional Durable Object hook to initialize a newly created room */
@@ -60,6 +74,21 @@ async function parseJsonBody(
   }
 }
 
+async function hydrateAuthUser(
+  account: AccountIdentity,
+  profiles: CatanProfileService | null,
+): Promise<AuthUser> {
+  const preferredColor = profiles
+    ? await profiles.getPreferredColor(account.id)
+    : randomPreferredColor();
+  return {
+    id: account.id,
+    displayName: account.displayName,
+    preferredColor,
+    isAdmin: account.isAdmin,
+  };
+}
+
 export async function handleApiRequest(
   request: Request,
   env: ApiEnv,
@@ -76,12 +105,15 @@ export async function handleApiRequest(
     return jsonResponse({ ok: true });
   }
 
-  const accounts = env.DB
+  const accounts = env.ACCOUNTS
     ? new AccountsService({
-        db: env.DB,
+        db: env.ACCOUNTS,
         adminUsername: env.ADMIN_USERNAME,
         now,
       })
+    : null;
+  const profiles = env.DB
+    ? new CatanProfileService({ db: env.DB, now })
     : null;
   const registry = env.DB ? new RoomRegistryService({ db: env.DB, now }) : null;
 
@@ -91,10 +123,10 @@ export async function handleApiRequest(
       return jsonResponse({ activeRoomCode: null });
     }
     const authToken = getSessionTokenFromRequest(request);
-    const user = accounts ? await accounts.getSessionUser(authToken) : null;
+    const account = accounts ? await accounts.getSessionAccount(authToken) : null;
     const browserToken = getBrowserSessionHeader(request);
     const activeRoomCode = await registry.findActiveRoomForMember({
-      accountId: user?.id ?? null,
+      accountId: account?.id ?? null,
       sessionToken: browserToken,
     });
     return jsonResponse({ activeRoomCode });
@@ -126,10 +158,10 @@ export async function handleApiRequest(
     }
     const statusInfo = await registry.getRoomStatus(code);
     const authToken = getSessionTokenFromRequest(request);
-    const user = accounts ? await accounts.getSessionUser(authToken) : null;
+    const account = accounts ? await accounts.getSessionAccount(authToken) : null;
     const browserToken = getBrowserSessionHeader(request);
     const activeRoomCode = await registry.findActiveRoomForMember({
-      accountId: user?.id ?? null,
+      accountId: account?.id ?? null,
       sessionToken: browserToken,
     });
     return jsonResponse({
@@ -139,14 +171,16 @@ export async function handleApiRequest(
     });
   }
 
-  // POST /api/rooms -> create a new 6-character room
+  // POST /api/rooms -> create a new 6-character room (works even if ACCOUNTS is missing)
   if (path === '/api/rooms' && request.method === 'POST') {
     if (registry) {
       const authToken = getSessionTokenFromRequest(request);
-      const user = accounts ? await accounts.getSessionUser(authToken) : null;
+      const account = accounts
+        ? await accounts.getSessionAccount(authToken)
+        : null;
       const browserToken = getBrowserSessionHeader(request);
       const activeRoomCode = await registry.findActiveRoomForMember({
-        accountId: user?.id ?? null,
+        accountId: account?.id ?? null,
         sessionToken: browserToken,
       });
       if (activeRoomCode) {
@@ -184,9 +218,38 @@ export async function handleApiRequest(
     return jsonResponse({ roomCode }, 201);
   }
 
-  if (!accounts || !registry) {
+  // GET /api/leaderboard?sort=wins|winRate (reads Catan DB, resolves names from ACCOUNTS)
+  if (path === '/api/leaderboard' && request.method === 'GET') {
+    if (!profiles) {
+      return jsonResponse(
+        { code: 'DB_UNAVAILABLE', error: 'Catan stats database is not configured.' },
+        503,
+      );
+    }
+    const rawSort = url.searchParams.get('sort');
+    const sort: LeaderboardSort = rawSort === 'winRate' ? 'winRate' : 'wins';
+    const leaderboard = await profiles.getLeaderboard(accounts, sort);
+    return jsonResponse(leaderboard);
+  }
+
+  // GET /api/auth/me (returns { user: null } gracefully when ACCOUNTS is unconfigured)
+  if (path === '/api/auth/me' && request.method === 'GET') {
+    if (!accounts) {
+      return jsonResponse({ user: null });
+    }
+    const token = getSessionTokenFromRequest(request);
+    const account = await accounts.getSessionAccount(token);
+    if (!account) return jsonResponse({ user: null });
+    const user = await hydrateAuthUser(account, profiles);
+    return jsonResponse({ user });
+  }
+
+  if (!accounts) {
     return jsonResponse(
-      { code: 'DB_UNAVAILABLE', error: 'Accounts database is not configured.' },
+      {
+        code: 'ACCOUNTS_UNAVAILABLE',
+        error: 'Accounts database is not configured.',
+      },
       503,
     );
   }
@@ -204,7 +267,8 @@ export async function handleApiRequest(
     if (!res.ok) {
       return jsonResponse({ code: res.code, error: res.error }, res.status);
     }
-    return jsonResponse({ user: res.data.user }, 201, {
+    const user = await hydrateAuthUser(res.data.account, profiles);
+    return jsonResponse({ user }, 201, {
       'Set-Cookie': buildSessionCookie(res.data.sessionToken, request),
     });
   }
@@ -236,7 +300,8 @@ export async function handleApiRequest(
         headers,
       );
     }
-    return jsonResponse({ user: res.data.user }, 200, {
+    const user = await hydrateAuthUser(res.data.account, profiles);
+    return jsonResponse({ user }, 200, {
       'Set-Cookie': buildSessionCookie(res.data.sessionToken, request),
     });
   }
@@ -250,32 +315,31 @@ export async function handleApiRequest(
     });
   }
 
-  // GET /api/auth/me
-  if (path === '/api/auth/me' && request.method === 'GET') {
-    const token = getSessionTokenFromRequest(request);
-    const user = await accounts.getSessionUser(token);
-    return jsonResponse({ user });
-  }
-
   // GET /api/me/stats
   if (path === '/api/me/stats' && request.method === 'GET') {
     const token = getSessionTokenFromRequest(request);
-    const user = await accounts.getSessionUser(token);
-    if (!user) {
+    const account = await accounts.getSessionAccount(token);
+    if (!account) {
       return jsonResponse(
         { code: 'UNAUTHORIZED', error: 'Sign in to view your stats.' },
         401,
       );
     }
-    const myStats = await accounts.getMyStats(user.id);
+    if (!profiles) {
+      return jsonResponse(
+        { code: 'DB_UNAVAILABLE', error: 'Catan stats database is not configured.' },
+        503,
+      );
+    }
+    const myStats = await profiles.getMyStats(account.id);
     return jsonResponse(myStats);
   }
 
-  // PATCH /api/profile
+  // PATCH /api/profile (displayName -> ACCOUNTS.users, preferredColor -> DB.catan_profiles)
   if (path === '/api/profile' && request.method === 'PATCH') {
     const token = getSessionTokenFromRequest(request);
-    const user = await accounts.getSessionUser(token);
-    if (!user) {
+    const account = await accounts.getSessionAccount(token);
+    if (!account) {
       return jsonResponse(
         { code: 'UNAUTHORIZED', error: 'Sign in to update your profile.' },
         401,
@@ -288,26 +352,79 @@ export async function handleApiRequest(
         400,
       );
     }
-    const res = await accounts.updateProfile(user.id, body.data);
-    if (!res.ok) {
-      return jsonResponse({ code: res.code, error: res.error }, res.status);
+    const parsed = UpdateProfileRequestSchema.safeParse(body.data);
+    if (!parsed.success) {
+      return jsonResponse(
+        {
+          code: 'VALIDATION_ERROR',
+          error: parsed.error.issues.map((i) => i.message).join(' '),
+        },
+        400,
+      );
     }
-    return jsonResponse({ user: res.data });
+
+    let updatedAccount = account;
+    if (parsed.data.displayName !== undefined) {
+      const nameRes = await accounts.updateDisplayName(
+        account.id,
+        parsed.data.displayName,
+      );
+      if (!nameRes.ok) {
+        return jsonResponse(
+          { code: nameRes.code, error: nameRes.error },
+          nameRes.status,
+        );
+      }
+      updatedAccount = nameRes.data;
+    }
+
+    let preferredColor = profiles
+      ? await profiles.getPreferredColor(account.id)
+      : randomPreferredColor();
+    if (parsed.data.preferredColor !== undefined) {
+      if (!profiles) {
+        return jsonResponse(
+          {
+            code: 'DB_UNAVAILABLE',
+            error: 'Catan profile database is not configured.',
+          },
+          503,
+        );
+      }
+      preferredColor = await profiles.setPreferredColor(
+        account.id,
+        parsed.data.preferredColor,
+      );
+    }
+
+    const user: AuthUser = {
+      id: updatedAccount.id,
+      displayName: updatedAccount.displayName,
+      preferredColor,
+      isAdmin: updatedAccount.isAdmin,
+    };
+    return jsonResponse({ user });
   }
 
   // GET /api/profiles/:id
   const profileMatch = /^\/api\/profiles\/([^/]+)$/.exec(path);
   if (profileMatch && request.method === 'GET') {
     const token = getSessionTokenFromRequest(request);
-    const viewer = await accounts.getSessionUser(token);
+    const viewer = await accounts.getSessionAccount(token);
     if (!viewer) {
       return jsonResponse(
         { code: 'UNAUTHORIZED', error: 'Sign in to view player profiles.' },
         401,
       );
     }
+    if (!profiles) {
+      return jsonResponse(
+        { code: 'DB_UNAVAILABLE', error: 'Catan stats database is not configured.' },
+        503,
+      );
+    }
     const profileId = decodeURIComponent(profileMatch[1]!);
-    const profile = await accounts.getPublicProfile(profileId);
+    const profile = await profiles.getPublicProfile(accounts, profileId);
     if (!profile) {
       return jsonResponse(
         { code: 'NOT_FOUND', error: 'Profile not found.' },
@@ -317,18 +434,10 @@ export async function handleApiRequest(
     return jsonResponse({ profile });
   }
 
-  // GET /api/leaderboard?sort=wins|winRate
-  if (path === '/api/leaderboard' && request.method === 'GET') {
-    const rawSort = url.searchParams.get('sort');
-    const sort: LeaderboardSort = rawSort === 'winRate' ? 'winRate' : 'wins';
-    const leaderboard = await accounts.getLeaderboard(sort);
-    return jsonResponse(leaderboard);
-  }
-
   // ADMIN ENDPOINTS (strictly ADMIN_USERNAME only)
   if (path.startsWith('/api/admin/')) {
     const token = getSessionTokenFromRequest(request);
-    const caller = await accounts.getSessionUser(token);
+    const caller = await accounts.getSessionAccount(token);
     if (!caller) {
       return jsonResponse(
         { code: 'UNAUTHORIZED', error: 'Authentication required.' },
@@ -347,6 +456,9 @@ export async function handleApiRequest(
 
     // GET /api/admin/rooms
     if (path === '/api/admin/rooms' && request.method === 'GET') {
+      if (!registry) {
+        return jsonResponse({ rooms: [] });
+      }
       const rooms = await registry.listOpenRooms();
       return jsonResponse({ rooms });
     }
@@ -364,7 +476,9 @@ export async function handleApiRequest(
       if (env.onCloseRoom) {
         await env.onCloseRoom(code, 'This room was closed by an administrator.');
       }
-      await registry.markRoomClosed(code);
+      if (registry) {
+        await registry.markRoomClosed(code);
+      }
       return jsonResponse({ ok: true, roomCode: code });
     }
 

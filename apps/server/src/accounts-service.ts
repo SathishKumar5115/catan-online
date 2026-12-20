@@ -1,41 +1,25 @@
 import {
   AdminResetPasswordRequestSchema,
-  LEADERBOARD_WIN_RATE_MIN_GAMES,
+  DisplayNameSchema,
   LoginRequestSchema,
   SignupRequestSchema,
-  UpdateProfileRequestSchema,
-  totalResources,
-  type AuthUser,
-  type BoardLayout,
-  type CatanPlayerCareerStats,
-  type CatanRecentMatchSummary,
-  type FiveSixRule,
-  type LeaderboardEntry,
-  type LeaderboardResponse,
-  type LeaderboardSort,
-  type MyStatsResponse,
-  type PlayerMatchStats,
-  type PublicProfile,
-  type ResourceMap,
-  type SeatColor,
 } from '@catan/shared';
 import { SESSION_TTL_SECONDS } from './cookies.js';
 import {
   generateDefaultDisplayName,
-  generateMatchId,
   generateOpaqueToken,
   generateUserId,
   hashPassword,
-  randomPreferredColor,
+  randomStandeeId,
   runDummyPasswordCheck,
   sha256Hex,
   verifyPassword,
 } from './password.js';
 
 /**
- * Minimal subset of Cloudflare D1Database used by AccountsService and RoomRegistryService.
- * Matches `@cloudflare/workers-types` D1Database directly and can also be backed
- * by `node:sqlite` in automated unit tests.
+ * Minimal subset of Cloudflare D1Database used by AccountsService, CatanProfileService,
+ * and RoomRegistryService. Matches `@cloudflare/workers-types` D1Database directly and
+ * can also be backed by `node:sqlite` in automated unit tests.
  */
 export interface D1LikeStatement {
   bind(...values: unknown[]): D1LikeStatement;
@@ -49,6 +33,7 @@ export interface D1LikeDatabase {
 }
 
 export interface AccountsServiceOptions {
+  /** Shared Night of the Ninja accounts database (`ACCOUNTS` binding). */
   readonly db: D1LikeDatabase;
   readonly adminUsername?: string;
   readonly now?: () => number;
@@ -57,26 +42,17 @@ export interface AccountsServiceOptions {
   readonly rateLimitWindowMs?: number;
 }
 
-export interface MatchSeatStatCommit {
-  readonly seat: number;
-  readonly accountId: string | null;
-  readonly finalPoints: number;
-  readonly victoryPointCards: number;
-  readonly longestRoad: boolean;
-  readonly largestArmy: boolean;
-  readonly knightsPlayed: number;
-  readonly stats: PlayerMatchStats;
+/** Account identity read from the shared `ACCOUNTS` database (no Catan-specific columns). */
+export interface AccountIdentity {
+  readonly id: string;
+  readonly displayName: string;
+  readonly isAdmin: boolean;
 }
 
-export interface MatchRecordCommit {
-  readonly playedAt: number;
-  readonly seats: number;
-  readonly layout: BoardLayout;
-  readonly fiveSixRule: FiveSixRule;
-  readonly winnerSeat: number;
-  readonly turns: number;
-  readonly durationMs: number;
-  readonly players: readonly MatchSeatStatCommit[];
+export interface SharedUserBasicInfo {
+  readonly id: string;
+  readonly displayName: string;
+  readonly createdAt: number;
 }
 
 export type ServiceResult<T> =
@@ -89,51 +65,19 @@ export type ServiceResult<T> =
       readonly retryAfterSeconds?: number;
     };
 
-interface UserRow {
+interface SharedUserRow {
   id: string;
   username: string;
   password_hash: string;
   display_name: string;
-  preferred_color: string;
+  avatar_standee: number;
   created_at: number;
 }
 
-interface PublicUserRow {
+interface PublicSharedUserRow {
   id: string;
   display_name: string;
-  preferred_color: string;
   created_at: number;
-}
-
-interface CareerStatsRow {
-  games_played: number;
-  wins: number;
-  total_points: number;
-  longest_road_awards: number;
-  largest_army_awards: number;
-}
-
-interface RecentMatchRow {
-  match_id: string;
-  played_at: number;
-  seats: number;
-  layout: string;
-  five_six_rule: string;
-  winner_seat: number;
-  turns: number;
-  duration_ms: number;
-  seat: number;
-  final_points: number;
-  victory_point_cards: number;
-  longest_road: number;
-  largest_army: number;
-  knights_played: number;
-  resources_gained_json: string;
-  cards_lost_discard: number;
-  cards_lost_steal: number;
-  roads_built: number;
-  settlements_built: number;
-  cities_built: number;
 }
 
 interface RateLimitRow {
@@ -143,33 +87,16 @@ interface RateLimitRow {
   locked_until: number;
 }
 
-interface LeaderboardRow {
-  id: string;
-  display_name: string;
-  preferred_color: string;
-  games_played: number;
-  wins: number;
-  total_points: number;
-  longest_road_awards: number;
-  largest_army_awards: number;
-}
-
-function computeWinRate(wins: number, gamesPlayed: number): number {
-  if (gamesPlayed <= 0) return 0;
-  return Math.round((wins / gamesPlayed) * 1000) / 10;
-}
-
-function emptyCareerStats(): CatanPlayerCareerStats {
-  return {
-    gamesPlayed: 0,
-    wins: 0,
-    winRate: 0,
-    totalPoints: 0,
-    longestRoadAwards: 0,
-    largestArmyAwards: 0,
-  };
-}
-
+/**
+ * Shared accounts service backed ONLY by Night of the Ninja's `ACCOUNTS` D1 binding.
+ *
+ * Rules enforced here:
+ * - Strictly reads/writes ONLY `users`, `sessions`, and `login_rate_limits`.
+ * - Never executes DDL (`CREATE`, `ALTER`, `DROP`) or `DELETE FROM users`.
+ * - Never touches Night of the Ninja's game/stats/room tables (`player_stats`, `player_card_stats`,
+ *   `active_rooms`, `active_room_members`).
+ * - Matches Night of the Ninja's exact password hash format, rate-limit keys, and `avatar_standee` (1..11).
+ */
 export class AccountsService {
   private readonly db: D1LikeDatabase;
   private readonly adminUsernameNormalized: string | null;
@@ -195,13 +122,12 @@ export class AccountsService {
     return username.trim().toLowerCase() === this.adminUsernameNormalized;
   }
 
-  private toAuthUser(
-    row: Pick<UserRow, 'id' | 'username' | 'display_name' | 'preferred_color'>,
-  ): AuthUser {
+  private toIdentity(
+    row: Pick<SharedUserRow, 'id' | 'username' | 'display_name'>,
+  ): AccountIdentity {
     return {
       id: row.id,
       displayName: row.display_name,
-      preferredColor: row.preferred_color as SeatColor,
       isAdmin: this.isAdminUsername(row.username),
     };
   }
@@ -278,7 +204,7 @@ export class AccountsService {
 
   async signup(
     rawInput: unknown,
-  ): Promise<ServiceResult<{ user: AuthUser; sessionToken: string }>> {
+  ): Promise<ServiceResult<{ account: AccountIdentity; sessionToken: string }>> {
     const parsed = SignupRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -307,13 +233,13 @@ export class AccountsService {
     const userId = generateUserId();
     const passwordHash = await hashPassword(password);
     const finalDisplayName = displayName?.trim() || generateDefaultDisplayName();
-    const preferredColor = randomPreferredColor();
+    const avatarStandee = randomStandeeId();
     const nowMs = this.now();
 
     try {
       await this.db
         .prepare(
-          `INSERT INTO users (id, username, password_hash, display_name, preferred_color, created_at)
+          `INSERT INTO users (id, username, password_hash, display_name, avatar_standee, created_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
         )
         .bind(
@@ -321,7 +247,7 @@ export class AccountsService {
           username,
           passwordHash,
           finalDisplayName,
-          preferredColor,
+          avatarStandee,
           nowMs,
         )
         .run();
@@ -334,26 +260,20 @@ export class AccountsService {
       };
     }
 
-    await this.db
-      .prepare('INSERT INTO catan_player_stats (user_id, updated_at) VALUES (?, ?)')
-      .bind(userId, nowMs)
-      .run();
-
     const sessionToken = await this.createSession(userId);
-    const user = this.toAuthUser({
+    const account = this.toIdentity({
       id: userId,
       username,
       display_name: finalDisplayName,
-      preferred_color: preferredColor,
     });
 
-    return { ok: true, data: { user, sessionToken } };
+    return { ok: true, data: { account, sessionToken } };
   }
 
   async login(
     rawInput: unknown,
     clientIp: string,
-  ): Promise<ServiceResult<{ user: AuthUser; sessionToken: string }>> {
+  ): Promise<ServiceResult<{ account: AccountIdentity; sessionToken: string }>> {
     const parsed = LoginRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -385,11 +305,11 @@ export class AccountsService {
 
     const row = await this.db
       .prepare(
-        `SELECT id, username, password_hash, display_name, preferred_color, created_at
+        `SELECT id, username, password_hash, display_name, avatar_standee, created_at
          FROM users WHERE username = ? COLLATE NOCASE`,
       )
       .bind(username)
-      .first<UserRow>();
+      .first<SharedUserRow>();
 
     let passwordValid = false;
     if (row) {
@@ -414,12 +334,13 @@ export class AccountsService {
     return {
       ok: true,
       data: {
-        user: this.toAuthUser(row),
+        account: this.toIdentity(row),
         sessionToken,
       },
     };
   }
 
+  /** Deletes only this session token's row (leaving any Night of the Ninja session intact). */
   async logout(sessionToken: string | null): Promise<void> {
     if (!sessionToken) return;
     const tokenHash = await sha256Hex(sessionToken);
@@ -429,14 +350,16 @@ export class AccountsService {
       .run();
   }
 
-  async getSessionUser(sessionToken: string | null): Promise<AuthUser | null> {
+  async getSessionAccount(
+    sessionToken: string | null,
+  ): Promise<AccountIdentity | null> {
     if (!sessionToken) return null;
     const tokenHash = await sha256Hex(sessionToken);
     const nowMs = this.now();
 
     const row = await this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.preferred_color, s.expires_at
+        `SELECT u.id, u.username, u.display_name, s.expires_at
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?`,
@@ -446,7 +369,6 @@ export class AccountsService {
         id: string;
         username: string;
         display_name: string;
-        preferred_color: string;
         expires_at: number;
       }>();
 
@@ -459,14 +381,14 @@ export class AccountsService {
       return null;
     }
 
-    return this.toAuthUser(row);
+    return this.toIdentity(row);
   }
 
-  async updateProfile(
+  async updateDisplayName(
     userId: string,
-    rawInput: unknown,
-  ): Promise<ServiceResult<AuthUser>> {
-    const parsed = UpdateProfileRequestSchema.safeParse(rawInput);
+    rawDisplayName: string,
+  ): Promise<ServiceResult<AccountIdentity>> {
+    const parsed = DisplayNameSchema.safeParse(rawDisplayName);
     if (!parsed.success) {
       return {
         ok: false,
@@ -477,11 +399,9 @@ export class AccountsService {
     }
 
     const existing = await this.db
-      .prepare(
-        'SELECT id, username, display_name, preferred_color FROM users WHERE id = ?',
-      )
+      .prepare('SELECT id, username, display_name FROM users WHERE id = ?')
       .bind(userId)
-      .first<Pick<UserRow, 'id' | 'username' | 'display_name' | 'preferred_color'>>();
+      .first<Pick<SharedUserRow, 'id' | 'username' | 'display_name'>>();
 
     if (!existing) {
       return {
@@ -492,174 +412,61 @@ export class AccountsService {
       };
     }
 
-    const nextDisplayName = parsed.data.displayName ?? existing.display_name;
-    const nextColor = parsed.data.preferredColor ?? existing.preferred_color;
-
     await this.db
-      .prepare(
-        'UPDATE users SET display_name = ?, preferred_color = ? WHERE id = ?',
-      )
-      .bind(nextDisplayName, nextColor, userId)
+      .prepare('UPDATE users SET display_name = ? WHERE id = ?')
+      .bind(parsed.data, userId)
       .run();
 
     return {
       ok: true,
-      data: this.toAuthUser({
+      data: this.toIdentity({
         id: existing.id,
         username: existing.username,
-        display_name: nextDisplayName,
-        preferred_color: nextColor,
+        display_name: parsed.data,
       }),
     };
   }
 
-  async getCareerStats(userId: string): Promise<CatanPlayerCareerStats> {
+  async getUserBasicInfo(userId: string): Promise<SharedUserBasicInfo | null> {
     const row = await this.db
-      .prepare(
-        `SELECT games_played, wins, total_points, longest_road_awards, largest_army_awards
-         FROM catan_player_stats WHERE user_id = ?`,
-      )
+      .prepare('SELECT id, display_name, created_at FROM users WHERE id = ?')
       .bind(userId)
-      .first<CareerStatsRow>();
-
-    if (!row) return emptyCareerStats();
+      .first<PublicSharedUserRow>();
+    if (!row) return null;
     return {
-      gamesPlayed: row.games_played,
-      wins: row.wins,
-      winRate: computeWinRate(row.wins, row.games_played),
-      totalPoints: row.total_points,
-      longestRoadAwards: row.longest_road_awards,
-      largestArmyAwards: row.largest_army_awards,
+      id: row.id,
+      displayName: row.display_name,
+      createdAt: row.created_at,
     };
   }
 
-  async getPublicProfile(profileId: string): Promise<PublicProfile | null> {
-    const userRow = await this.db
-      .prepare(
-        'SELECT id, display_name, preferred_color, created_at FROM users WHERE id = ?',
-      )
-      .bind(profileId)
-      .first<PublicUserRow>();
+  /**
+   * Batch-fetches display names for cross-database reads (leaderboard / profiles)
+   * using one `SELECT id, display_name FROM users WHERE id IN (...)` per page.
+   */
+  async getDisplayNamesByIds(
+    userIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    const unique = Array.from(new Set(userIds.filter((id) => id.length > 0)));
+    const result = new Map<string, string>();
+    if (unique.length === 0) return result;
 
-    if (!userRow) return null;
-
-    const stats = await this.getCareerStats(profileId);
-    return {
-      id: userRow.id,
-      displayName: userRow.display_name,
-      preferredColor: userRow.preferred_color as SeatColor,
-      createdAt: userRow.created_at,
-      stats,
-    };
-  }
-
-  async getMyStats(userId: string, limit = 20): Promise<MyStatsResponse> {
-    const stats = await this.getCareerStats(userId);
-    const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+    const placeholders = unique.map(() => '?').join(', ');
     const rows = await this.db
       .prepare(
-        `SELECT m.id AS match_id, m.played_at, m.seats, m.layout, m.five_six_rule,
-                m.winner_seat, m.turns, m.duration_ms,
-                mp.seat, mp.final_points, mp.victory_point_cards, mp.longest_road,
-                mp.largest_army, mp.knights_played, mp.resources_gained_json,
-                mp.cards_lost_discard, mp.cards_lost_steal,
-                mp.roads_built, mp.settlements_built, mp.cities_built
-         FROM catan_match_players mp
-         INNER JOIN catan_matches m ON m.id = mp.match_id
-         WHERE mp.user_id = ?
-         ORDER BY m.played_at DESC
-         LIMIT ?`,
+        `SELECT id, display_name FROM users WHERE id IN (${placeholders})`,
       )
-      .bind(userId, clamped)
-      .all<RecentMatchRow>();
+      .bind(...unique)
+      .all<{ id: string; display_name: string }>();
 
-    const recentMatches: CatanRecentMatchSummary[] = (rows.results ?? []).map(
-      (r) => {
-        let resourcesGained: Record<string, ResourceMap> = {};
-        try {
-          resourcesGained = JSON.parse(r.resources_gained_json) as Record<
-            string,
-            ResourceMap
-          >;
-        } catch {
-          resourcesGained = {};
-        }
-        return {
-          matchId: r.match_id,
-          playedAt: r.played_at,
-          seats: r.seats,
-          layout: r.layout as BoardLayout,
-          fiveSixRule: r.five_six_rule as FiveSixRule,
-          winnerSeat: r.winner_seat,
-          turns: r.turns,
-          durationMs: r.duration_ms,
-          mySeat: r.seat,
-          won: r.seat === r.winner_seat,
-          finalPoints: r.final_points,
-          victoryPointCards: r.victory_point_cards,
-          longestRoad: r.longest_road === 1,
-          largestArmy: r.largest_army === 1,
-          knightsPlayed: r.knights_played,
-          resourcesGained,
-          cardsLostDiscard: r.cards_lost_discard,
-          cardsLostSteal: r.cards_lost_steal,
-          roadsBuilt: r.roads_built,
-          settlementsBuilt: r.settlements_built,
-          citiesBuilt: r.cities_built,
-        };
-      },
-    );
-
-    return { stats, recentMatches };
-  }
-
-  async getLeaderboard(
-    sort: LeaderboardSort = 'wins',
-    limit = 50,
-  ): Promise<LeaderboardResponse> {
-    const clampedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
-    const minGames = sort === 'winRate' ? LEADERBOARD_WIN_RATE_MIN_GAMES : 1;
-
-    const orderBy =
-      sort === 'winRate'
-        ? '(CAST(s.wins AS REAL) / s.games_played) DESC, s.wins DESC, s.games_played ASC'
-        : 's.wins DESC, (CAST(s.wins AS REAL) / s.games_played) DESC, s.games_played ASC';
-
-    const queryResult = await this.db
-      .prepare(
-        `SELECT u.id, u.display_name, u.preferred_color,
-                s.games_played, s.wins, s.total_points,
-                s.longest_road_awards, s.largest_army_awards
-         FROM catan_player_stats s
-         INNER JOIN users u ON u.id = s.user_id
-         WHERE s.games_played >= ?
-         ORDER BY ${orderBy}
-         LIMIT ?`,
-      )
-      .bind(minGames, clampedLimit)
-      .all<LeaderboardRow>();
-
-    const entries: LeaderboardEntry[] = (queryResult.results ?? []).map((r) => ({
-      profileId: r.id,
-      displayName: r.display_name,
-      preferredColor: r.preferred_color as SeatColor,
-      gamesPlayed: r.games_played,
-      wins: r.wins,
-      winRate: computeWinRate(r.wins, r.games_played),
-      totalPoints: r.total_points,
-      longestRoadAwards: r.longest_road_awards,
-      largestArmyAwards: r.largest_army_awards,
-    }));
-
-    return {
-      sort,
-      minGamesForWinRate: LEADERBOARD_WIN_RATE_MIN_GAMES,
-      entries,
-    };
+    for (const row of rows.results ?? []) {
+      result.set(row.id, row.display_name);
+    }
+    return result;
   }
 
   async adminResetPassword(
-    caller: AuthUser | null,
+    caller: AccountIdentity | null,
     rawInput: unknown,
   ): Promise<ServiceResult<{ resetUserId: string }>> {
     if (!caller || !caller.isAdmin) {
@@ -702,6 +509,7 @@ export class AccountsService {
       .bind(nextHash, target.id)
       .run();
 
+    // Invalidate all active sessions for the reset account and clear any lockout (matches NotN)
     await this.db
       .prepare('DELETE FROM sessions WHERE user_id = ?')
       .bind(target.id)
@@ -709,108 +517,5 @@ export class AccountsService {
     await this.clearRateLimit(`user:${target.username.toLowerCase()}`);
 
     return { ok: true, data: { resetUserId: target.id } };
-  }
-
-  /**
-   * Persists a completed match and updates career stats for seated logged-in players.
-   * Never stores hands, dev decks, or RNG seeds.
-   */
-  async recordMatch(commit: MatchRecordCommit): Promise<string | null> {
-    const loggedInPlayers = commit.players.filter((p) => p.accountId !== null);
-    if (loggedInPlayers.length === 0) return null;
-
-    // Verify which logged-in accounts still exist in `users`
-    const validAccountIds = new Set<string>();
-    for (const p of loggedInPlayers) {
-      const exists = await this.db
-        .prepare('SELECT id FROM users WHERE id = ?')
-        .bind(p.accountId)
-        .first<{ id: string }>();
-      if (exists) validAccountIds.add(exists.id);
-    }
-    if (validAccountIds.size === 0) return null;
-
-    const matchId = generateMatchId();
-    const nowMs = this.now();
-
-    await this.db
-      .prepare(
-        `INSERT INTO catan_matches (
-           id, played_at, seats, layout, five_six_rule, winner_seat, turns, duration_ms
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        matchId,
-        commit.playedAt,
-        commit.seats,
-        commit.layout,
-        commit.fiveSixRule,
-        commit.winnerSeat,
-        commit.turns,
-        commit.durationMs,
-      )
-      .run();
-
-    for (const p of commit.players) {
-      const userId =
-        p.accountId && validAccountIds.has(p.accountId) ? p.accountId : null;
-      const discardLost = totalResources(p.stats.lostToDiscard);
-      const stealLost = totalResources(p.stats.lostToSteal);
-
-      await this.db
-        .prepare(
-          `INSERT INTO catan_match_players (
-             match_id, seat, user_id, final_points, victory_point_cards,
-             longest_road, largest_army, knights_played, resources_gained_json,
-             cards_lost_discard, cards_lost_steal,
-             roads_built, settlements_built, cities_built, dev_cards_bought
-           )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          matchId,
-          p.seat,
-          userId,
-          p.finalPoints,
-          p.victoryPointCards,
-          p.longestRoad ? 1 : 0,
-          p.largestArmy ? 1 : 0,
-          p.knightsPlayed,
-          JSON.stringify(p.stats.gainedBySource),
-          discardLost,
-          stealLost,
-          p.stats.piecesBuilt.roads,
-          p.stats.piecesBuilt.settlements,
-          p.stats.piecesBuilt.cities,
-          p.stats.devCardsBought,
-        )
-        .run();
-
-      if (userId) {
-        const wonInc = p.seat === commit.winnerSeat ? 1 : 0;
-        const lrInc = p.longestRoad ? 1 : 0;
-        const laInc = p.largestArmy ? 1 : 0;
-        await this.db
-          .prepare(
-            `INSERT INTO catan_player_stats (
-               user_id, games_played, wins, total_points,
-               longest_road_awards, largest_army_awards, updated_at
-             )
-             VALUES (?, 1, ?, ?, ?, ?, ?)
-             ON CONFLICT(user_id) DO UPDATE SET
-               games_played = games_played + 1,
-               wins = wins + excluded.wins,
-               total_points = total_points + excluded.total_points,
-               longest_road_awards = longest_road_awards + excluded.longest_road_awards,
-               largest_army_awards = largest_army_awards + excluded.largest_army_awards,
-               updated_at = excluded.updated_at`,
-          )
-          .bind(userId, wonInc, p.finalPoints, lrInc, laInc, nowMs)
-          .run();
-      }
-    }
-
-    return matchId;
   }
 }

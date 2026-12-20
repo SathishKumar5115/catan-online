@@ -4,10 +4,11 @@ import {
   type ConnectionContext,
   type WSMessage,
 } from 'partyserver';
+import { AccountsService } from './accounts-service.js';
 import {
-  AccountsService,
+  CatanProfileService,
   type MatchRecordCommit,
-} from './accounts-service.js';
+} from './catan-profile-service.js';
 import { getSessionTokenFromRequest } from './cookies.js';
 import type { Env } from './index.js';
 import {
@@ -67,11 +68,8 @@ export class GameRoom extends Server<Env> {
         },
         onGameOver: async (commit: MatchRecordCommit) => {
           if (!this.env.DB) return;
-          const accounts = new AccountsService({
-            db: this.env.DB,
-            adminUsername: this.env.ADMIN_USERNAME,
-          });
-          await accounts.recordMatch(commit);
+          const profiles = new CatanProfileService({ db: this.env.DB });
+          await profiles.recordMatch(commit);
         },
       });
     }
@@ -116,23 +114,28 @@ export class GameRoom extends Server<Env> {
     connection: Connection<ConnectionMeta | null>,
     ctx: ConnectionContext,
   ): Promise<void> {
-    if (this.env.DB) {
+    if (this.env.ACCOUNTS) {
       const token = getSessionTokenFromRequest(ctx.request);
       if (token) {
         try {
           const accounts = new AccountsService({
-            db: this.env.DB,
+            db: this.env.ACCOUNTS,
             adminUsername: this.env.ADMIN_USERNAME,
           });
-          const user = await accounts.getSessionUser(token);
-          if (user) {
+          const account = await accounts.getSessionAccount(token);
+          if (account) {
+            const preferredColor = this.env.DB
+              ? await new CatanProfileService({ db: this.env.DB }).getPreferredColor(
+                  account.id,
+                )
+              : null;
             connection.setState({
               memberId: null,
               sessionToken: null,
               isSpectator: false,
-              accountId: user.id,
-              accountDisplayName: user.displayName,
-              accountPreferredColor: user.preferredColor,
+              accountId: account.id,
+              accountDisplayName: account.displayName,
+              accountPreferredColor: preferredColor,
             });
           }
         } catch {
