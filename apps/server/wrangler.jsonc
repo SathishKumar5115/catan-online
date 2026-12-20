@@ -20,7 +20,7 @@
     {
       "binding": "DB",
       "database_name": "catan-online-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "dbd55143-f218-46ec-b664-0f03f8fee6b6",
       "migrations_dir": "migrations"
     }
   ],
