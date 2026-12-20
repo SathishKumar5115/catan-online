@@ -460,6 +460,7 @@ export interface SeatDeadlineInfo {
   readonly seat: number;
   readonly deadlineAt: number;
   readonly remainingMs: number;
+  readonly totalMs?: number;
 }
 
 export interface RoomDeadlineInfo {
@@ -481,6 +482,7 @@ export type ServerMessage =
       readonly room: PublicRoomInfo;
       readonly you: ViewerIdentity;
       readonly deadline: RoomDeadlineInfo | null;
+      readonly deadlineTotalMs?: number | null;
     }
   | {
       readonly type: 'ACTION_REJECTED';
@@ -515,6 +517,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     room: z.unknown(),
     you: z.unknown(),
     deadline: z.unknown(),
+    deadlineTotalMs: z.number().nullable().optional(),
   }),
   z.object({
     type: z.literal('SANDBOX_STATE'),

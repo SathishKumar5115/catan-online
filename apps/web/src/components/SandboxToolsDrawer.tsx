@@ -461,23 +461,44 @@ export function SandboxDevicePreviewModal({
   const dims = PREVIEW_DIMS[size];
   const src = `/r/${encodeURIComponent(roomCode)}?preview=1`;
 
+  const [winSize, setWinSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setWinSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Scale preview frame via CSS transform: scale() so the full height + hand + action bar fit in the window
+  const availW = Math.max(240, winSize.w - 32);
+  const availH = Math.max(240, winSize.h - 68);
+  const scale = Math.min(1, availW / (dims.width + 8), availH / (dims.height + 8));
+  const scalePct = Math.round(scale * 100);
+  const scaledW = Math.round((dims.width + 8) * scale);
+  const scaledH = Math.round((dims.height + 8) * scale);
+
   return (
     <div
       data-testid="sandbox-device-preview-modal"
-      className="fixed inset-0 z-50 flex flex-col bg-slate-950/85 p-3 text-white"
+      className="fixed inset-0 z-50 flex flex-col bg-slate-950/88 p-2.5 text-white"
       role="dialog"
       aria-modal="true"
       aria-label={`Device preview ${dims.label}`}
     >
       <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-display rounded bg-[#FFD54A] px-2 py-0.5 text-xs font-extrabold uppercase text-slate-950">
             Device Preview
           </span>
           <span className="font-display text-sm font-extrabold">
             {dims.label}
           </span>
-          <div className="ml-2 flex items-center gap-1">
+          <div className="ml-1 flex items-center gap-1">
             {(['390x844', '768x1024', '1280x800'] as const).map((sz) => (
               <button
                 key={sz}
@@ -494,6 +515,12 @@ export function SandboxDevicePreviewModal({
               </button>
             ))}
           </div>
+          <span
+            data-testid="sandbox-preview-scale"
+            className="font-display rounded bg-white/15 px-2 py-0.5 text-xs font-extrabold text-sky-200"
+          >
+            {scalePct}%
+          </span>
         </div>
 
         <button
@@ -507,19 +534,29 @@ export function SandboxDevicePreviewModal({
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-auto p-1">
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
         <div
-          className="m-auto shrink-0 overflow-hidden rounded-[10px] border-4 border-slate-700 bg-[#1561A8] shadow-2xl"
-          style={{ width: dims.width, height: dims.height }}
+          className="relative shrink-0"
+          style={{ width: scaledW, height: scaledH }}
         >
-          <iframe
-            data-testid="sandbox-preview-iframe"
-            title={`Catan sandbox ${dims.label}`}
-            src={src}
-            width={dims.width}
-            height={dims.height}
-            className="block border-0"
-          />
+          <div
+            className="overflow-hidden rounded-[10px] border-4 border-slate-700 bg-[#1E62A8] shadow-2xl"
+            style={{
+              width: dims.width + 8,
+              height: dims.height + 8,
+              transform: `scale(${scale})`,
+              transformOrigin: 'top left',
+            }}
+          >
+            <iframe
+              data-testid="sandbox-preview-iframe"
+              title={`Catan sandbox ${dims.label}`}
+              src={src}
+              width={dims.width}
+              height={dims.height}
+              className="block border-0"
+            />
+          </div>
         </div>
       </div>
     </div>

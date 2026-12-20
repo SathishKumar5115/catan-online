@@ -162,7 +162,9 @@ export function GameTable({
   const vp = useViewport();
   const isPhone = vp.mode === 'phone';
   const isTablet = vp.mode === 'tablet';
-  const isDesktop = vp.mode === 'desktop';
+  const isTabletPortrait = isTablet && !vp.isLandscape;
+  const isLaptopLayout = vp.mode === 'desktop' || (isTablet && vp.isLandscape);
+  const [boardLeftGap, setBoardLeftGap] = useState<number>(480);
 
   const isSandboxOwner = Boolean(room.isSandbox && you.isSandboxOwner);
   const isPreviewFrame = useMemo(() => {
@@ -206,7 +208,6 @@ export function GameTable({
     null,
   );
   const [hoverBuild, setHoverBuild] = useState<BuildHoverKind>(null);
-  const [buyConfirmOpen, setBuyConfirmOpen] = useState(false);
   const [devSheetOpen, setDevSheetOpen] = useState(false);
   const [tradeComposer, setTradeComposer] =
     useState<TradeComposerInitial | null>(null);
@@ -221,10 +222,8 @@ export function GameTable({
   const [copiedLink, setCopiedLink] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
 
-  // Tablet drawer & Phone bottom sheets
-  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(() =>
-    vp.mode === 'tablet' ? vp.isLandscape : false,
-  );
+  // Tablet portrait drawer & Phone bottom sheets
+  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
   const [phoneSheet, setPhoneSheet] = useState<'log' | 'chat' | null>(null);
   const [chatExpanded, setChatExpanded] = useState(false);
   const [lastReadChatId, setLastReadChatId] = useState<number>(
@@ -239,15 +238,14 @@ export function GameTable({
   const lastLogIdRef = useRef<number>(view.log.at(-1)?.id ?? 0);
 
   useEffect(() => {
-    if (isTablet) {
-      setTabletDrawerOpen(vp.isLandscape);
+    if (!isTabletPortrait) {
+      setTabletDrawerOpen(false);
     }
-  }, [isTablet, vp.isLandscape]);
+  }, [isTabletPortrait]);
 
   // Clear pending selection on stepId change or rejection
   useEffect(() => {
     setPendingSpot(null);
-    setBuyConfirmOpen(false);
     setManualBuildMode(null);
     setPhoneBuildMenuOpen(false);
   }, [view.stepId, rejectionNonce]);
@@ -379,7 +377,6 @@ export function GameTable({
   const viewerSeat = you.seat;
   const viewerColor =
     viewerSeat !== null ? (seatColors.get(viewerSeat) ?? 'red') : 'red';
-  const activeSeatColor = seatColors.get(view.activeSeat) ?? viewerColor;
   const selfHand = view.self?.resources ?? null;
   const selfHandTotal = selfHand ? totalResources(selfHand) : 0;
   const selfPlayer =
@@ -484,20 +481,45 @@ export function GameTable({
     deadline?.seats[0] ??
     null;
 
+  const statusActorSeat = useMemo(() => {
+    if (view.phase === 'discard') {
+      if (legal?.mustDiscard !== undefined && viewerSeat !== null) {
+        return viewerSeat;
+      }
+      const pendingSeats = Object.keys(view.pendingDiscards)
+        .map(Number)
+        .sort((a, b) => a - b);
+      if (pendingSeats.length > 0) return pendingSeats[0]!;
+    }
+    return view.activeSeat;
+  }, [view.phase, view.pendingDiscards, view.activeSeat, legal?.mustDiscard, viewerSeat]);
+
+  const statusActorColor = seatColors.get(statusActorSeat) ?? 'red';
+
   const statusText = useMemo(() => {
     const activeName =
       seatNames.get(view.activeSeat) ?? `Seat ${view.activeSeat + 1}`;
     const isMe = viewerSeat === view.activeSeat;
 
     if (room.paused) return 'Game paused';
-    if (legal?.mustDiscard !== undefined && selfHand) {
-      return `Discard ${legal.mustDiscard} of ${selfHandTotal}`;
+    if (legal?.mustDiscard !== undefined && selfHand && viewerSeat !== null) {
+      const myName = seatNames.get(viewerSeat) ?? `Seat ${viewerSeat + 1}`;
+      return `${myName}: Discard ${legal.mustDiscard} cards`;
     }
     if (view.phase === 'discard') {
-      const waiting = Object.keys(view.pendingDiscards)
-        .map((s) => seatNames.get(Number(s)) ?? `Seat ${Number(s) + 1}`)
-        .join(', ');
-      return `Waiting for ${waiting}`;
+      const pendingSeats = Object.keys(view.pendingDiscards)
+        .map(Number)
+        .sort((a, b) => a - b);
+      if (pendingSeats.length > 0) {
+        const firstSeat = pendingSeats[0]!;
+        const firstName =
+          seatNames.get(firstSeat) ?? `Seat ${firstSeat + 1}`;
+        const count = view.pendingDiscards[firstSeat]!;
+        return pendingSeats.length === 1
+          ? `${firstName}: Discard ${count} cards`
+          : `${firstName}: Discard ${count} cards (+${pendingSeats.length - 1} more)`;
+      }
+      return 'Discarding cards';
     }
     if (
       view.currentTrade &&
@@ -646,7 +668,6 @@ export function GameTable({
       if (e.key === 'Escape') {
         setPendingSpot(null);
         setManualBuildMode(null);
-        setBuyConfirmOpen(false);
         setTradeComposer(null);
         setDevSheetOpen(false);
         setDiceChartOpen(false);
@@ -655,6 +676,7 @@ export function GameTable({
         setEndConfirmOpen(false);
         setPhoneBuildMenuOpen(false);
         setPhoneSheet(null);
+        setTabletDrawerOpen(false);
         return;
       }
 
@@ -669,9 +691,9 @@ export function GameTable({
       } else if (k === 't' && canOpenTrade) {
         e.preventDefault();
         setTradeComposer((cur) => (cur ? null : { mode: 'offer' }));
-      } else if (k === 'b' && canBuyDev) {
+      } else if (k === 'b' && canBuyDev && !actionPending) {
         e.preventDefault();
-        setBuyConfirmOpen((cur) => !cur);
+        onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
       } else if (k === 'r' && canBuildRoad) {
         e.preventDefault();
         setManualBuildMode((cur) => (cur === 'road' ? null : 'road'));
@@ -760,7 +782,9 @@ export function GameTable({
         className={
           isPhone
             ? 'flex w-full items-center justify-between gap-2 bg-[#0F4C85] px-2.5 py-1.5 shadow-inner'
-            : 'parchment-panel flex min-h-[82px] w-[420px] max-w-[44vw] items-center justify-between gap-2 px-2.5 py-1.5'
+            : isTabletPortrait
+              ? 'parchment-panel flex min-h-[72px] w-full items-center justify-between gap-2 px-2 py-1'
+              : 'parchment-panel flex min-h-[82px] w-[420px] max-w-[44vw] items-center justify-between gap-2 px-2.5 py-1.5'
         }
         aria-label="Your hand"
       >
@@ -823,11 +847,12 @@ export function GameTable({
       </div>
     ) : null;
 
-  // Right column content (320px on laptop / tablet drawer)
+  // Right column content (320px on laptop & tablet landscape):
+  // Player rows stay unclipped and visible (5*64 + 84 = 404px); log shrinks first (min 4 lines)
   const rightColumn = (
-    <div className="flex h-full min-h-0 flex-col gap-1.5 bg-[#1561A8] p-1.5">
-      {/* Top (~35% height): Log on warm parchment */}
-      <div className="h-[34%] min-h-[160px] shrink-0">
+    <div className="flex h-full min-h-0 flex-col gap-1 bg-[#1E62A8] p-1.5">
+      {/* Top: Game Log shrinks first while keeping >= 4 lines */}
+      <div className="min-h-[104px] flex-1">
         <GameLogFeed
           view={view}
           room={room}
@@ -857,8 +882,14 @@ export function GameTable({
         <BankStrip view={view} manifest={manifest} />
       </div>
 
-      {/* Players: stone rows for opponents, taller parchment panel for self */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+      {/* Players: 64px stone rows for opponents, 84px parchment panel for self */}
+      <div
+        className={
+          isSandboxOwner && seeAllHands
+            ? 'max-h-[68%] shrink-0 overflow-y-auto pr-0.5'
+            : 'shrink-0'
+        }
+      >
         <PlayerRows
           view={view}
           room={room}
@@ -875,44 +906,47 @@ export function GameTable({
     </div>
   );
 
-  // Desktop/Tablet Action Bar (square 64x64 tile buttons)
+  // Desktop/Tablet Action Bar (square tile buttons; 1-click Buy Dev Card)
+  const actionTileSize = isTabletPortrait ? 'md' : 'lg';
   const desktopActionTiles =
     viewerSeat !== null ? (
-      <div
-        data-testid="action-bar"
-        className="flex items-center gap-2"
-      >
+      <div data-testid="action-bar" className="flex items-center gap-1.5">
         <TileButton
           testId="action-trade-btn"
-          size="lg"
+          size={actionTileSize}
           label={tradeComposer ? 'Close trade' : 'Trade'}
           active={Boolean(tradeComposer)}
           disabled={!canOpenTrade && !tradeComposer ? true : actionPending}
-          icon={tradeComposer ? <IconCross size={26} /> : <IconTrade size={28} />}
+          icon={
+            tradeComposer ? <IconCross size={24} /> : <IconTrade size={26} />
+          }
           onClick={() =>
             setTradeComposer((cur) => (cur ? null : { mode: 'offer' }))
           }
         />
         <TileButton
           testId="action-buy-dev-btn"
-          size="lg"
-          label="Buy development card"
+          size={actionTileSize}
+          label="Buy development card (1 Ore, 1 Wool, 1 Grain)"
           badge={view.devDeckCount}
-          active={buyConfirmOpen}
           disabled={!canBuyDev || actionPending}
-          icon={<IconDevCard size={28} />}
+          icon={<IconDevCard size={26} />}
           onMouseEnter={() => setHoverBuild('devCard')}
           onMouseLeave={() => setHoverBuild(null)}
-          onClick={() => setBuyConfirmOpen((o) => !o)}
+          onClick={() => {
+            if (canBuyDev && !actionPending) {
+              onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
+            }
+          }}
         />
         <TileButton
           testId="action-road-btn"
-          size="lg"
+          size={actionTileSize}
           label="Road"
           badge={selfPlayer?.piecesLeft.roads}
           active={manualBuildMode === 'road'}
           disabled={!canBuildRoad || actionPending}
-          icon={<IconRoad size={28} />}
+          icon={<IconRoad size={26} />}
           onMouseEnter={() => setHoverBuild('road')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
@@ -922,12 +956,12 @@ export function GameTable({
         />
         <TileButton
           testId="action-settlement-btn"
-          size="lg"
+          size={actionTileSize}
           label="Settlement"
           badge={selfPlayer?.piecesLeft.settlements}
           active={manualBuildMode === 'settlement'}
           disabled={!canBuildSettlement || actionPending}
-          icon={<IconSettlement size={28} />}
+          icon={<IconSettlement size={26} />}
           onMouseEnter={() => setHoverBuild('settlement')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
@@ -939,12 +973,12 @@ export function GameTable({
         />
         <TileButton
           testId="action-city-btn"
-          size="lg"
+          size={actionTileSize}
           label="City"
           badge={selfPlayer?.piecesLeft.cities}
           active={manualBuildMode === 'city'}
           disabled={!canUpgradeCity || actionPending}
-          icon={<IconCity size={28} />}
+          icon={<IconCity size={26} />}
           onMouseEnter={() => setHoverBuild('city')}
           onMouseLeave={() => setHoverBuild(null)}
           onClick={() => {
@@ -955,7 +989,7 @@ export function GameTable({
         {(canFlagSpecial || canUnflagSpecial) && (
           <TileButton
             testId="action-special-build-flag-btn"
-            size="lg"
+            size={actionTileSize}
             tone={canUnflagSpecial ? 'red' : 'amber'}
             active={canUnflagSpecial}
             label={
@@ -964,7 +998,7 @@ export function GameTable({
                 : 'Flag for Special Build'
             }
             disabled={actionPending}
-            icon={<IconFlag size={26} />}
+            icon={<IconFlag size={24} />}
             onClick={() =>
               onSendAction({
                 type: canFlagSpecial
@@ -976,15 +1010,20 @@ export function GameTable({
         )}
         <TileButton
           testId="action-primary-turn-btn"
-          size="lg"
+          size={actionTileSize}
           tone={canRoll ? 'amber' : primaryTurnEnabled ? 'green' : 'default'}
           label={primaryTurnLabel}
           disabled={!primaryTurnEnabled}
-          icon={canRoll ? <IconDice size={30} /> : <IconEndTurn size={28} />}
+          icon={canRoll ? <IconDice size={28} /> : <IconEndTurn size={26} />}
           onClick={handleRollOrEnd}
         />
       </div>
     ) : null;
+
+  const boardSlideRightPx =
+    tradeComposer && isLaptopLayout && boardLeftGap < 420
+      ? Math.min(220, Math.max(0, Math.round(412 - boardLeftGap)))
+      : 0;
 
   const lrHolder =
     view.longestRoad.holder !== null
@@ -998,9 +1037,9 @@ export function GameTable({
   return (
     <div
       data-testid="game-table"
-      className="relative flex h-full w-full flex-col overflow-hidden bg-[#1561A8]"
+      className="relative flex h-full w-full flex-col overflow-hidden bg-[#1E62A8]"
     >
-      {/* Sandbox-only slim seat switcher bar at the very top (never overlaps board) */}
+      {/* Sandbox-only slim seat switcher bar at the very top (never overlaps board; 1 line on phone) */}
       {isSandboxOwner && onSandboxSetSeat && onSandboxSetSeeAll && (
         <SandboxBar
           view={view}
@@ -1011,6 +1050,7 @@ export function GameTable({
           seeAllHands={seeAllHands}
           toolsOpen={sandboxToolsOpen}
           isPreviewFrame={isPreviewFrame}
+          isCompact={isPhone}
           onSelectSeat={onSandboxSetSeat}
           onToggleFollow={setFollowAction}
           onToggleSeeAll={(next) => {
@@ -1035,9 +1075,9 @@ export function GameTable({
         </div>
       )}
 
-      {/* ==================== PHONE LAYOUT (<768px, Section 9) ==================== */}
+      {/* ==================== PHONE LAYOUT (<768px, Section 11) ==================== */}
       {isPhone ? (
-        <div className="flex min-h-0 flex-1 flex-col bg-[#1561A8]">
+        <div className="flex min-h-0 flex-1 flex-col bg-[#1E62A8]">
           {/* Phone Top bar: Settings + Info on left, compact Bank in middle, LR/LA icons on right */}
           <div className="flex shrink-0 items-center justify-between gap-1.5 bg-[#0F4C85] px-1.5 py-1">
             <div className="flex shrink-0 items-center gap-1">
@@ -1109,11 +1149,11 @@ export function GameTable({
           {/* Blue status tile under player strip with step + mm:ss timer */}
           <div
             data-testid="status-pill"
-            className="mx-2 mt-1 flex shrink-0 items-center justify-between gap-2 rounded-[6px] border border-sky-300/60 bg-[#1D63B8] px-3 py-1 text-white shadow"
+            className="mx-1.5 mt-0.5 flex shrink-0 items-center justify-between gap-2 rounded-[6px] border border-sky-300/60 bg-[#1D63B8] px-2.5 py-1 text-white shadow"
           >
             <div className="flex min-w-0 items-center gap-2">
               <PlayerAvatar
-                color={activeSeatColor}
+                color={statusActorColor}
                 colorBlind={prefs.colorBlind}
                 size={22}
               />
@@ -1299,11 +1339,15 @@ export function GameTable({
                       size="md"
                       label="Buy development card"
                       badge={view.devDeckCount}
-                      active={buyConfirmOpen}
                       disabled={!canBuyDev || actionPending}
                       icon={<IconDevCard size={24} />}
                       onClick={() => {
-                        setBuyConfirmOpen((o) => !o);
+                        if (canBuyDev && !actionPending) {
+                          onSendAction({
+                            type: 'BUY_DEV_CARD',
+                            stepId: view.stepId,
+                          });
+                        }
                         setPhoneBuildMenuOpen(false);
                       }}
                     />
@@ -1392,39 +1436,6 @@ export function GameTable({
             )}
           </div>
 
-          {/* Buy card confirm strip on phone */}
-          {buyConfirmOpen && canBuyDev && (
-            <div
-              data-testid="buy-dev-confirm"
-              className="parchment-panel mx-2 mb-1 flex items-center justify-between gap-2 px-3 py-2"
-            >
-              <span className="font-display text-xs font-extrabold text-slate-900">
-                Buy Development Card?
-              </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  data-testid="buy-dev-confirm-yes"
-                  disabled={actionPending}
-                  onClick={() => {
-                    onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
-                    setBuyConfirmOpen(false);
-                  }}
-                  className="tile-btn tile-btn-green font-display h-8 px-3 text-xs font-extrabold"
-                >
-                  Buy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBuyConfirmOpen(false)}
-                  className="font-display rounded bg-black/10 px-2.5 py-1 text-xs font-bold text-slate-800"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Phone Bottom bar: full-width hand */}
           <div className="shrink-0">{handBar}</div>
 
@@ -1473,8 +1484,292 @@ export function GameTable({
             </div>
           )}
         </div>
+      ) : isTabletPortrait ? (
+        /* ==================== TABLET PORTRAIT LAYOUT (768x1024, Section 10) ==================== */
+        <div className="relative flex min-h-0 w-full flex-1 flex-col bg-[#1E62A8]">
+          {/* Top bar: Settings/Rules/Info + Bank Strip + Labeled "Log & chat" drawer button */}
+          <div className="flex shrink-0 items-center justify-between gap-2 bg-[#0F4C85] px-2.5 py-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="board-settings-btn"
+                title="Settings"
+                aria-label="Settings"
+                onClick={onOpenSettings}
+                className="round-icon-btn h-9 w-9"
+              >
+                <IconSettings size={18} />
+              </button>
+              <button
+                type="button"
+                data-testid="board-rules-btn"
+                title="Catan rules"
+                aria-label="Rules"
+                onClick={() => setRulesOpen(true)}
+                className="round-icon-btn h-9 w-9"
+              >
+                <IconRules size={18} />
+              </button>
+              <button
+                type="button"
+                data-testid="table-menu-btn"
+                title="Room info and host controls"
+                aria-label="Room info"
+                onClick={() => setInfoOpen(true)}
+                className="round-icon-btn h-9 w-9"
+              >
+                <IconInfo size={18} />
+              </button>
+            </div>
+
+            <div className="min-w-0 flex-1 max-w-[380px]">
+              <BankStrip view={view} manifest={manifest} compact />
+            </div>
+
+            <button
+              type="button"
+              data-testid="drawer-toggle-btn"
+              onClick={() => setTabletDrawerOpen((o) => !o)}
+              className="parchment-panel font-display relative inline-flex h-9 shrink-0 items-center gap-1.5 px-3 text-xs font-extrabold text-slate-900 hover:brightness-105"
+            >
+              <IconLog size={16} />
+              <span>Log &amp; chat</span>
+              {unreadChat && (
+                <span
+                  data-testid="unread-chat-badge"
+                  className="ml-0.5 inline-block h-2.5 w-2.5 rounded-full bg-[#DC2626]"
+                />
+              )}
+            </button>
+          </div>
+
+          {/* 30% larger player chips visible at top with no scrolling */}
+          <div className="shrink-0 bg-[#145391] px-1 py-0.5">
+            <PhonePlayerStrip
+              view={view}
+              room={room}
+              you={you}
+              manifest={manifest}
+              colorBlind={prefs.colorBlind}
+              large
+            />
+          </div>
+
+          {/* Middle: Full-width board + trade offer + dice + trade composer + floating status pill */}
+          <div className="relative min-h-0 flex-1">
+            <BoardSvg
+              view={view}
+              seatColors={seatColors}
+              viewerColor={viewerColor}
+              colorBlind={prefs.colorBlind}
+              reduceMotion={prefs.reduceMotion}
+              isTouch={vp.isTouch}
+              isPhone={false}
+              manifest={manifest}
+              legalSpots={legalSpots}
+              activeMode={activeBoardMode}
+              pendingSpot={pendingSpot}
+              flashingHexIds={flashingHexIds}
+              recentPieceIds={recentPieceIds}
+              flyingCards={flyingCards}
+              fitNonce={fitNonce}
+              disabled={actionPending || room.paused}
+              onSelectSpot={setPendingSpot}
+              onConfirmSpot={handleConfirmSpot}
+            />
+
+            {view.currentTrade && (
+              <div className="pointer-events-none absolute right-2 top-2 z-20 flex flex-col items-end gap-2">
+                <ActiveOfferCard
+                  offer={view.currentTrade}
+                  viewerSeat={viewerSeat}
+                  legal={legal}
+                  members={room.members}
+                  manifest={manifest}
+                  colorBlind={prefs.colorBlind}
+                  disabled={actionPending || room.paused}
+                  isPhone={false}
+                  onAccept={(offerId) =>
+                    onSendAction({
+                      type: 'RESPOND_TRADE',
+                      offerId,
+                      response: 'accept',
+                    })
+                  }
+                  onDecline={(offerId) =>
+                    onSendAction({
+                      type: 'RESPOND_TRADE',
+                      offerId,
+                      response: 'decline',
+                    })
+                  }
+                  onOpenCounter={handleOpenCounter}
+                  onConfirm={(offerId, partnerSeat) =>
+                    onSendAction({
+                      type: 'CONFIRM_TRADE',
+                      offerId,
+                      partnerSeat,
+                      stepId: view.stepId,
+                    })
+                  }
+                  onCancel={(offerId) =>
+                    onSendAction({
+                      type: 'CANCEL_TRADE',
+                      offerId,
+                      stepId: view.stepId,
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            <div className="absolute bottom-3 right-3 z-10">
+              <DiceWidget
+                lastRoll={view.lastRoll}
+                canRoll={canRoll}
+                rolling={diceRolling}
+                disabled={actionPending || room.paused}
+                reduceMotion={prefs.reduceMotion}
+                size={52}
+                onRoll={() =>
+                  onSendAction({ type: 'ROLL_DICE', stepId: view.stepId })
+                }
+              />
+            </div>
+
+            {tradeComposer && viewerSeat !== null && (
+              <TradeComposer
+                view={view}
+                legal={legal}
+                members={room.members}
+                manifest={manifest}
+                colorBlind={prefs.colorBlind}
+                disabled={actionPending || room.paused}
+                isPhone={false}
+                initial={tradeComposer}
+                externalGiveBump={externalGiveBump}
+                onBankTrade={(give, receive) =>
+                  onSendAction({
+                    type: 'BANK_TRADE',
+                    give,
+                    receive,
+                    stepId: view.stepId,
+                  })
+                }
+                onProposeTrade={(give, ask, askWildcard, toSeats) =>
+                  onSendAction({
+                    type: 'PROPOSE_TRADE',
+                    give,
+                    ask,
+                    askWildcard,
+                    ...(toSeats ? { toSeats } : {}),
+                    stepId: view.stepId,
+                  })
+                }
+                onSendCounter={(offerId, give, ask) =>
+                  onSendAction({
+                    type: 'RESPOND_TRADE',
+                    offerId,
+                    response: { counter: { give, ask } },
+                  })
+                }
+                onClose={() => setTradeComposer(null)}
+              />
+            )}
+
+            {/* Floating status / cost pill over bottom bar (never resizes board) */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex items-center justify-center gap-2">
+              <div
+                data-testid="status-pill"
+                className="parchment-panel pointer-events-auto flex min-h-[34px] items-center gap-2 px-3 py-1 shadow-lg"
+              >
+                <PlayerAvatar
+                  color={statusActorColor}
+                  colorBlind={prefs.colorBlind}
+                  size={24}
+                />
+                {hoverBuild ? (
+                  renderCostPreview(hoverBuild)
+                ) : (
+                  <span className="font-display text-xs font-extrabold text-slate-900">
+                    {statusText}
+                  </span>
+                )}
+              </div>
+              {activeDeadline && (
+                <TimerBox
+                  deadlineAt={activeDeadline.deadlineAt}
+                  clockOffsetMs={clockOffsetMs}
+                  paused={deadline?.paused}
+                  remainingMsWhenPaused={activeDeadline.remainingMs}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Single full-width bottom bar: Hand on left + Action tiles on right */}
+          <div
+            data-testid="tablet-bottom-bar"
+            className="flex shrink-0 items-center justify-between gap-2 bg-[#0F4C85] px-2.5 py-2"
+          >
+            <div className="min-w-0 flex-1">{handBar}</div>
+            <div className="shrink-0">{desktopActionTiles}</div>
+          </div>
+
+          {/* Tablet Portrait Log & Chat drawer */}
+          {tabletDrawerOpen && (
+            <div className="fixed inset-y-0 right-0 z-30 flex">
+              <div
+                className="fixed inset-0 bg-slate-950/35"
+                onClick={() => setTabletDrawerOpen(false)}
+                aria-hidden="true"
+              />
+              <aside
+                data-testid="side-drawer"
+                aria-label="Log and chat"
+                className="relative z-10 flex h-full w-[320px] flex-col border-l border-[#0F4C85] bg-[#1E62A8] shadow-2xl"
+              >
+                <div className="flex items-center justify-between bg-[#0F4C85] px-3 py-2 text-white">
+                  <span className="font-display text-xs font-extrabold uppercase">
+                    Log &amp; Chat
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTabletDrawerOpen(false)}
+                    aria-label="Close drawer"
+                    className="rounded p-1 hover:bg-white/15"
+                  >
+                    <IconCross size={14} />
+                  </button>
+                </div>
+                <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+                  <div className="min-h-0 flex-1">
+                    <GameLogFeed
+                      view={view}
+                      room={room}
+                      viewerSeat={viewerSeat}
+                      manifest={manifest}
+                      colorBlind={prefs.colorBlind}
+                      onOpenDiceChart={() => setDiceChartOpen(true)}
+                    />
+                  </div>
+                  <div className="h-[240px] shrink-0">
+                    <ChatBox
+                      room={room}
+                      isSpectator={you.isSpectator}
+                      colorBlind={prefs.colorBlind}
+                      onSendChat={onSendChat}
+                      collapsible={false}
+                      defaultOpen
+                    />
+                  </div>
+                </div>
+              </aside>
+            </div>
+          )}
+        </div>
       ) : (
-        /* ==================== LAPTOP & TABLET LAYOUT (>=768px, Section 6) ==================== */
+        /* ==================== LAPTOP & TABLET LANDSCAPE LAYOUT ==================== */
         <div className="relative flex min-h-0 w-full flex-1">
           {/* Left + Centre: Board & Bottom bar */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1497,6 +1792,8 @@ export function GameTable({
                 flyingCards={flyingCards}
                 fitNonce={fitNonce}
                 disabled={actionPending || room.paused}
+                slideRightPx={boardSlideRightPx}
+                onLeftGapChange={setBoardLeftGap}
                 onSelectSpot={setPendingSpot}
                 onConfirmSpot={handleConfirmSpot}
               />
@@ -1542,23 +1839,6 @@ export function GameTable({
                 >
                   <IconInfo size={20} />
                 </button>
-
-                {/* Tablet drawer button */}
-                {isTablet && (
-                  <button
-                    type="button"
-                    data-testid="drawer-toggle-btn"
-                    title="Toggle players & log"
-                    aria-label="Players and Log"
-                    onClick={() => setTabletDrawerOpen((o) => !o)}
-                    className="round-icon-btn relative h-10 w-10"
-                  >
-                    <IconLog size={18} />
-                    {unreadChat && (
-                      <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
-                    )}
-                  </button>
-                )}
               </div>
 
               {/* Trade offer docked at TOP-RIGHT of board area against right column (never over board centre!) */}
@@ -1622,7 +1902,7 @@ export function GameTable({
                 />
               </div>
 
-              {/* Trade composer anchored over bottom-left hand area (never over board centre) */}
+              {/* Trade composer anchored over bottom-left (board slides right if left gap < 420px) */}
               {tradeComposer && viewerSeat !== null && (
                 <TradeComposer
                   view={view}
@@ -1662,118 +1942,51 @@ export function GameTable({
                   onClose={() => setTradeComposer(null)}
                 />
               )}
-            </div>
 
-            {/* Buy Development Card 1-click confirm bar */}
-            {buyConfirmOpen && canBuyDev && (
-              <div
-                data-testid="buy-dev-confirm"
-                className="parchment-panel mx-3 mb-1.5 flex items-center justify-center gap-3 px-4 py-2"
-              >
-                <span className="font-display text-xs font-extrabold text-slate-900">
-                  Buy 1 Development Card (1 Ore, 1 Wool, 1 Grain)?
-                </span>
-                <button
-                  type="button"
-                  data-testid="buy-dev-confirm-yes"
-                  disabled={actionPending}
-                  onClick={() => {
-                    onSendAction({ type: 'BUY_DEV_CARD', stepId: view.stepId });
-                    setBuyConfirmOpen(false);
-                  }}
-                  className="tile-btn tile-btn-green font-display h-9 px-3.5 text-xs font-extrabold"
+              {/* Floating status / cost pill over bottom bar (never shifts board height!) */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-20 flex items-center justify-center gap-2">
+                <div
+                  data-testid="status-pill"
+                  className="parchment-panel pointer-events-auto flex min-h-[34px] items-center gap-2 px-3 py-1 shadow-lg"
                 >
-                  Buy Card
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBuyConfirmOpen(false)}
-                  className="font-display rounded-[6px] bg-black/10 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-black/15"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-
-            {/* Bottom bar: Hand on left, Parchment status bar + mm:ss timer + square tile buttons centre */}
-            <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 bg-[#1561A8] px-3 pb-2.5 pt-1">
-              {handBar}
-
-              <div className="flex flex-col items-center gap-1.5">
-                {/* Parchment status bar with avatar + plain words + mm:ss timer box */}
-                <div className="flex items-center gap-2">
-                  <div
-                    data-testid="status-pill"
-                    className="parchment-panel flex min-h-[34px] items-center gap-2 px-3 py-1"
-                  >
-                    <PlayerAvatar
-                      color={activeSeatColor}
-                      colorBlind={prefs.colorBlind}
-                      size={24}
-                    />
-                    {hoverBuild ? (
-                      renderCostPreview(hoverBuild)
-                    ) : (
-                      <span className="font-display text-xs font-extrabold text-slate-900">
-                        {statusText}
-                      </span>
-                    )}
-                  </div>
-                  {activeDeadline && (
-                    <TimerBox
-                      deadlineAt={activeDeadline.deadlineAt}
-                      clockOffsetMs={clockOffsetMs}
-                      paused={deadline?.paused}
-                      remainingMsWhenPaused={activeDeadline.remainingMs}
-                    />
+                  <PlayerAvatar
+                    color={statusActorColor}
+                    colorBlind={prefs.colorBlind}
+                    size={24}
+                  />
+                  {hoverBuild ? (
+                    renderCostPreview(hoverBuild)
+                  ) : (
+                    <span className="font-display text-xs font-extrabold text-slate-900">
+                      {statusText}
+                    </span>
                   )}
                 </div>
-
-                {desktopActionTiles}
+                {activeDeadline && (
+                  <TimerBox
+                    deadlineAt={activeDeadline.deadlineAt}
+                    clockOffsetMs={clockOffsetMs}
+                    paused={deadline?.paused}
+                    remainingMsWhenPaused={activeDeadline.remainingMs}
+                  />
+                )}
               </div>
+            </div>
+
+            {/* Bottom bar: Hand on left, square tile buttons on right/centre (constant height!) */}
+            <div className="flex shrink-0 items-center justify-between gap-3 bg-[#1E62A8] px-3 pb-2 pt-1">
+              {handBar}
+              {desktopActionTiles}
             </div>
           </div>
 
-          {/* Right column on Desktop (320px fixed) */}
-          {isDesktop && (
-            <aside
-              aria-label="Game log, chat, bank, and players"
-              className="w-[320px] shrink-0 border-l border-[#0F4C85]"
-            >
-              {rightColumn}
-            </aside>
-          )}
-
-          {/* Tablet drawer (300px) */}
-          {isTablet && tabletDrawerOpen && (
-            <div className="fixed inset-y-0 right-0 z-30 flex">
-              <div
-                className="fixed inset-0 bg-slate-950/35"
-                onClick={() => setTabletDrawerOpen(false)}
-                aria-hidden="true"
-              />
-              <aside
-                data-testid="side-drawer"
-                aria-label="Players, bank, and log"
-                className="relative z-10 flex h-full w-[300px] flex-col border-l border-[#0F4C85] bg-[#1561A8] shadow-2xl"
-              >
-                <div className="flex items-center justify-between bg-[#0F4C85] px-3 py-1.5 text-white">
-                  <span className="font-display text-xs font-extrabold uppercase">
-                    Table Panel
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setTabletDrawerOpen(false)}
-                    aria-label="Close drawer"
-                    className="rounded p-1 hover:bg-white/15"
-                  >
-                    <IconCross size={14} />
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1">{rightColumn}</div>
-              </aside>
-            </div>
-          )}
+          {/* Right column on Desktop & Tablet Landscape (320px fixed) */}
+          <aside
+            aria-label="Game log, chat, bank, and players"
+            className="w-[320px] shrink-0 border-l border-[#0F4C85]"
+          >
+            {rightColumn}
+          </aside>
         </div>
       )}
 

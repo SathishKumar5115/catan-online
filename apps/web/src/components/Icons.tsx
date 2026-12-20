@@ -138,23 +138,34 @@ export function IconEndTurn({ size = 26, className = '' }: IconProps) {
   );
 }
 
-export function IconKnight({ size = 20, className = '' }: IconProps) {
+export function IconKnight({ size = 18, className = '' }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden="true">
+      {/* Solid knight helmet + diagonal sword */}
       <path
         fill="currentColor"
-        d="M12 2c3.5 0 6.5 2.4 7.2 6l1 6.5-3.2 1.8V21H7v-4.7L3.8 14.5l1-6.5C5.5 4.4 8.5 2 12 2Zm-5 9.5v2.2h10v-2.2H7Zm4 2.2v4.3h2v-4.3h-2Z"
+        d="M9.5 3.5c3.2 0 5.6 2.1 6.1 5.4l.7 4.9-2.2 1.5V20H4.9v-4.7L2.7 13.8l.7-4.9C3.9 5.6 6.3 3.5 9.5 3.5ZM5.6 10.2v2.4h7.8v-2.4H5.6Zm3 2.4v4.4h1.8v-4.4H8.6Z"
       />
+      <polygon
+        fill="currentColor"
+        points="21.5,3 17.6,4.2 16.8,7.4 14.9,9.3 16.5,10.9 18.4,9 21.3,7.8"
+      />
+      <rect x="14.5" y="10.8" width="2.4" height="6.2" rx="0.8" transform="rotate(-45 15.7 13.9)" fill="currentColor" />
     </svg>
   );
 }
 
-export function IconLongestRoad({ size = 20, className = '' }: IconProps) {
+export function IconLongestRoad({ size = 18, className = '' }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
+      {/* Two solid joined road bars */}
+      <polygon
         fill="currentColor"
-        d="M8.5 3h7l4 18H4.5l4-18Zm2.4 2.5L10.6 9h2.8l-.3-3.5h-2.2Zm-.5 6-.3 3.5h3.8l-.3-3.5h-3.2Zm-.5 6-.2 2.5h4.6l-.2-2.5H9.9Z"
+        points="2.5,14.5 11.5,5.5 14.5,8.5 5.5,17.5"
+      />
+      <polygon
+        fill="currentColor"
+        points="10,9.5 19,18.5 21.8,15.7 12.8,6.7"
       />
     </svg>
   );

@@ -34,6 +34,46 @@ interface ActiveOfferCardProps {
   onCancel: (offerId: string) => void;
 }
 
+function OfferCardRow({
+  map,
+  wildcard = 0,
+  manifest,
+}: {
+  map: Readonly<ResourceMap>;
+  wildcard?: number;
+  manifest: ArtManifest | null;
+}) {
+  const nodes: React.ReactNode[] = [];
+  for (const res of RESOURCES) {
+    const count = map[res];
+    if (count > 0) {
+      nodes.push(
+        <ResourceCard
+          key={res}
+          resource={res}
+          manifest={manifest}
+          count={count}
+          size="offer"
+        />,
+      );
+    }
+  }
+  if (wildcard > 0) {
+    nodes.push(
+      <ResourceCard
+        key="any"
+        resource="any"
+        manifest={manifest}
+        count={wildcard}
+        size="offer"
+      />,
+    );
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">{nodes}</span>
+  );
+}
+
 function TinyCardRow({
   map,
   wildcard = 0,
@@ -46,38 +86,30 @@ function TinyCardRow({
   const nodes: React.ReactNode[] = [];
   for (const res of RESOURCES) {
     const count = map[res];
-    for (let i = 0; i < Math.min(count, 6); i++) {
+    if (count > 0) {
       nodes.push(
         <ResourceCard
-          key={`${res}-${i}`}
+          key={res}
           resource={res}
           manifest={manifest}
-          size="tiny"
+          count={count}
+          size="sm"
         />,
       );
     }
-    if (count > 6) {
-      nodes.push(
-        <span
-          key={`${res}-more`}
-          className="font-display text-[11px] font-extrabold text-slate-800"
-        >
-          +{count - 6}
-        </span>,
-      );
-    }
   }
-  for (let i = 0; i < Math.min(wildcard, 4); i++) {
+  if (wildcard > 0) {
     nodes.push(
       <ResourceCard
-        key={`any-${i}`}
+        key="any"
         resource="any"
         manifest={manifest}
-        size="tiny"
+        count={wildcard}
+        size="sm"
       />,
     );
   }
-  return <span className="inline-flex flex-wrap items-center gap-0.5">{nodes}</span>;
+  return <span className="inline-flex flex-wrap items-center gap-1">{nodes}</span>;
 }
 
 /**
@@ -106,8 +138,8 @@ export function ActiveOfferCard({
   }
 
   const offerer = memberBySeat.get(offer.fromSeat);
-  const viewerMember =
-    viewerSeat !== null ? memberBySeat.get(viewerSeat) : null;
+  const singleTarget =
+    offer.toSeats.length === 1 ? memberBySeat.get(offer.toSeats[0]!) : null;
   const isOfferer = viewerSeat !== null && viewerSeat === offer.fromSeat;
   const isTarget =
     viewerSeat !== null && !isOfferer && offer.toSeats.includes(viewerSeat);
@@ -145,7 +177,7 @@ export function ActiveOfferCard({
     <div
       data-testid="active-offer-card"
       className={`parchment-panel pointer-events-auto text-slate-900 ${
-        isPhone ? 'w-full px-2.5 py-2' : 'w-[340px] max-w-[360px] p-2.5'
+        isPhone ? 'w-full px-2.5 py-2' : 'w-[308px] max-w-[320px] p-2'
       }`}
     >
       {/* Header: offerer avatar + name + collapse arrow */}
@@ -188,41 +220,86 @@ export function ActiveOfferCard({
       </div>
 
       {!collapsed && (
-        <div className="mt-2 space-y-2">
-          {/* Body: two rows (they give / you give) + responder avatar statuses on the right */}
-          <div className="flex items-center justify-between gap-2 rounded-[5px] bg-black/5 px-2 py-1.5">
-            <div className="space-y-1.5">
-              {/* Row 1: They give (green down arrow) */}
-              <div className="flex items-center gap-1.5">
-                {offerer && (
-                  <PlayerAvatar
-                    color={offerer.color}
-                    colorBlind={colorBlind}
-                    size={20}
-                  />
-                )}
-                <IconArrowDown size={15} className="text-[#15803D]" />
-                <TinyCardRow map={offer.give} manifest={manifest} />
-              </div>
-
-              {/* Row 2: You give (red up arrow) */}
-              <div className="flex items-center gap-1.5">
-                {viewerMember ? (
-                  <PlayerAvatar
-                    color={viewerMember.color}
-                    colorBlind={colorBlind}
-                    size={20}
-                  />
-                ) : (
-                  <span className="inline-block h-5 w-5 rounded-full bg-slate-400" />
-                )}
-                <IconArrowUp size={15} className="text-[#C62828]" />
-                <TinyCardRow
-                  map={offer.ask}
-                  wildcard={offer.askWildcard}
-                  manifest={manifest}
-                />
-              </div>
+        <div className="mt-1.5 space-y-1.5">
+          {/* Body: two rows with 36px resource cards & count badges + responder avatar statuses on the right */}
+          <div className="flex items-center justify-between gap-1.5 rounded-[5px] bg-black/5 px-2 py-1.5">
+            <div className="space-y-1">
+              {isOfferer ? (
+                <>
+                  {/* Offerer view Row 1: You give */}
+                  <div className="flex items-center gap-2">
+                    <span className="font-display w-[58px] shrink-0 text-[11px] font-extrabold text-[#C62828]">
+                      You give
+                    </span>
+                    <IconArrowUp
+                      size={15}
+                      className="shrink-0 text-[#C62828]"
+                    />
+                    <OfferCardRow map={offer.give} manifest={manifest} />
+                  </div>
+                  {/* Offerer view Row 2: You get */}
+                  <div className="flex items-center gap-2">
+                    <span className="font-display w-[58px] shrink-0 text-[11px] font-extrabold text-[#15803D]">
+                      You get
+                    </span>
+                    <IconArrowDown
+                      size={15}
+                      className="shrink-0 text-[#15803D]"
+                    />
+                    <OfferCardRow
+                      map={offer.ask}
+                      wildcard={offer.askWildcard}
+                      manifest={manifest}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Receiver view Row 1: Offering player gives */}
+                  <div className="flex items-center gap-2">
+                    {offerer ? (
+                      <PlayerAvatar
+                        color={offerer.color}
+                        colorBlind={colorBlind}
+                        size={26}
+                      />
+                    ) : (
+                      <span className="inline-block h-6 w-6 rounded-full bg-slate-400" />
+                    )}
+                    <IconArrowDown
+                      size={15}
+                      className="shrink-0 text-[#15803D]"
+                    />
+                    <OfferCardRow map={offer.give} manifest={manifest} />
+                  </div>
+                  {/* Receiver view Row 2: Target player or Anyone wants */}
+                  <div className="flex items-center gap-2">
+                    {singleTarget ? (
+                      <PlayerAvatar
+                        color={singleTarget.color}
+                        colorBlind={colorBlind}
+                        size={26}
+                      />
+                    ) : (
+                      <span
+                        data-testid="offer-target-anyone"
+                        className="font-display inline-flex h-6 items-center rounded-full border border-[#B1AA98] bg-[#FAF6EC] px-2 text-[10px] font-extrabold text-slate-800"
+                      >
+                        Anyone
+                      </span>
+                    )}
+                    <IconArrowUp
+                      size={15}
+                      className="shrink-0 text-[#C62828]"
+                    />
+                    <OfferCardRow
+                      map={offer.ask}
+                      wildcard={offer.askWildcard}
+                      manifest={manifest}
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Small responder avatars with status overlay */}

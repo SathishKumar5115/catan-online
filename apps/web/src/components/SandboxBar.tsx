@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   PlayerView,
   PublicRoomInfo,
@@ -14,6 +15,7 @@ interface SandboxBarProps {
   seeAllHands: boolean;
   toolsOpen: boolean;
   isPreviewFrame: boolean;
+  isCompact?: boolean;
   onSelectSeat: (seat: number) => void;
   onToggleFollow: (next: boolean) => void;
   onToggleSeeAll: (next: boolean) => void;
@@ -91,11 +93,13 @@ export function SandboxBar({
   seeAllHands,
   toolsOpen,
   isPreviewFrame,
+  isCompact = false,
   onSelectSeat,
   onToggleFollow,
   onToggleSeeAll,
   onToggleTools,
 }: SandboxBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const seated = room.members
     .filter((m) => m.seat !== null)
     .sort((a, b) => a.seat! - b.seat!);
@@ -104,13 +108,15 @@ export function SandboxBar({
   return (
     <div
       data-testid="sandbox-bar"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-sky-300/35 bg-[#0A2948] px-2 py-1 text-white"
+      className="relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-1 border-b border-sky-300/35 bg-[#0A2948] px-2 py-1 text-white"
     >
-      {/* Left: Sandbox badge + seat switcher buttons */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
-        <span className="font-display mr-1 rounded bg-[#FFD54A] px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-          Sandbox
-        </span>
+      {/* Left: Sandbox badge + single-line seat switcher buttons */}
+      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
+        {!isCompact && (
+          <span className="font-display mr-1 shrink-0 rounded bg-[#FFD54A] px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+            Sandbox
+          </span>
+        )}
         {seated.map((m) => {
           const seat = m.seat!;
           const selected = you.seat === seat;
@@ -127,16 +133,18 @@ export function SandboxBar({
                 backgroundColor: tones.base,
                 borderColor: selected ? '#FFD54A' : tones.dark,
               }}
-              className={`font-display inline-flex items-center gap-1.5 rounded-[5px] border-2 px-2 py-0.5 text-[11px] font-extrabold transition ${
-                lightText ? 'text-white' : 'text-slate-950'
-              } ${selected ? 'ring-2 ring-white/90' : 'opacity-85 hover:opacity-100'}`}
+              className={`font-display inline-flex min-w-0 items-center justify-center gap-1 rounded-[5px] border-2 px-1.5 py-0.5 text-[11px] font-extrabold transition ${
+                isCompact ? 'flex-1' : 'shrink-0 px-2'
+              } ${lightText ? 'text-white' : 'text-slate-950'} ${
+                selected ? 'ring-2 ring-white/90' : 'opacity-85 hover:opacity-100'
+              }`}
             >
-              <span className="max-w-[78px] truncate">{m.name}</span>
+              <span className="max-w-[74px] truncate">{m.name}</span>
               {mustAct && (
                 <span
                   data-testid={`sandbox-must-act-${seat}`}
                   title="Must act now"
-                  className="inline-block h-2 w-2 rounded-full border border-slate-950 bg-[#FFD54A]"
+                  className="inline-block h-2 w-2 shrink-0 rounded-full border border-slate-950 bg-[#FFD54A]"
                 />
               )}
             </button>
@@ -144,54 +152,128 @@ export function SandboxBar({
         })}
       </div>
 
-      {/* Right: Follow, See all, Tools */}
-      <div className="flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          data-testid="sandbox-follow-toggle"
-          aria-pressed={followAction}
-          onClick={() => onToggleFollow(!followAction)}
-          className={`font-display rounded-[5px] border px-2 py-0.5 text-[11px] font-extrabold ${
-            followAction
-              ? 'border-[#FFD54A] bg-[#FFD54A] text-slate-950'
-              : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-          }`}
-        >
-          Follow {followAction ? 'ON' : 'OFF'}
-        </button>
-
-        {!isPreviewFrame && (
-          <>
-            <button
-              type="button"
-              data-testid="sandbox-see-all-toggle"
-              aria-pressed={seeAllHands}
-              onClick={() => onToggleSeeAll(!seeAllHands)}
-              className={`font-display rounded-[5px] border px-2 py-0.5 text-[11px] font-extrabold ${
-                seeAllHands
-                  ? 'border-[#34D399] bg-[#10B981] text-slate-950'
-                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-              }`}
+      {/* Right: compact menu on phone (keeps bar strictly 1 line); inline toggles on desktop/tablet */}
+      {isCompact ? (
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            data-testid="sandbox-compact-menu-btn"
+            aria-expanded={menuOpen}
+            aria-label="Sandbox options"
+            onClick={() => setMenuOpen((o) => !o)}
+            className="font-display rounded-[5px] border border-[#FFD54A]/80 bg-[#FFD54A] px-2 py-0.5 text-[11px] font-extrabold text-slate-950"
+          >
+            ⋯
+          </button>
+          {menuOpen && (
+            <div
+              data-testid="sandbox-compact-menu"
+              className="absolute right-0 top-full z-50 mt-1 flex w-40 flex-col gap-1 rounded-[6px] border border-sky-300/40 bg-[#0A2948] p-1.5 shadow-2xl"
             >
-              See all {seeAllHands ? 'ON' : 'OFF'}
-            </button>
+              <button
+                type="button"
+                data-testid="sandbox-follow-toggle"
+                aria-pressed={followAction}
+                onClick={() => {
+                  onToggleFollow(!followAction);
+                  setMenuOpen(false);
+                }}
+                className={`font-display rounded px-2 py-1 text-left text-[11px] font-extrabold ${
+                  followAction
+                    ? 'bg-[#FFD54A] text-slate-950'
+                    : 'bg-white/10 text-white'
+                }`}
+              >
+                Follow {followAction ? 'ON' : 'OFF'}
+              </button>
+              {!isPreviewFrame && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="sandbox-see-all-toggle"
+                    aria-pressed={seeAllHands}
+                    onClick={() => {
+                      onToggleSeeAll(!seeAllHands);
+                      setMenuOpen(false);
+                    }}
+                    className={`font-display rounded px-2 py-1 text-left text-[11px] font-extrabold ${
+                      seeAllHands
+                        ? 'bg-[#10B981] text-slate-950'
+                        : 'bg-white/10 text-white'
+                    }`}
+                  >
+                    See all {seeAllHands ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="sandbox-tools-toggle"
+                    aria-pressed={toolsOpen}
+                    onClick={() => {
+                      onToggleTools();
+                      setMenuOpen(false);
+                    }}
+                    className={`font-display rounded px-2 py-1 text-left text-[11px] font-extrabold ${
+                      toolsOpen
+                        ? 'bg-sky-200 text-slate-950'
+                        : 'bg-white/10 text-white'
+                    }`}
+                  >
+                    Tools {toolsOpen ? '▾' : '▸'}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="sandbox-follow-toggle"
+            aria-pressed={followAction}
+            onClick={() => onToggleFollow(!followAction)}
+            className={`font-display rounded-[5px] border px-2 py-0.5 text-[11px] font-extrabold ${
+              followAction
+                ? 'border-[#FFD54A] bg-[#FFD54A] text-slate-950'
+                : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            Follow {followAction ? 'ON' : 'OFF'}
+          </button>
 
-            <button
-              type="button"
-              data-testid="sandbox-tools-toggle"
-              aria-pressed={toolsOpen}
-              onClick={onToggleTools}
-              className={`font-display rounded-[5px] border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                toolsOpen
-                  ? 'border-sky-300 bg-sky-200 text-slate-950'
-                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              Tools {toolsOpen ? '▾' : '▸'}
-            </button>
-          </>
-        )}
-      </div>
+          {!isPreviewFrame && (
+            <>
+              <button
+                type="button"
+                data-testid="sandbox-see-all-toggle"
+                aria-pressed={seeAllHands}
+                onClick={() => onToggleSeeAll(!seeAllHands)}
+                className={`font-display rounded-[5px] border px-2 py-0.5 text-[11px] font-extrabold ${
+                  seeAllHands
+                    ? 'border-[#34D399] bg-[#10B981] text-slate-950'
+                    : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                See all {seeAllHands ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                type="button"
+                data-testid="sandbox-tools-toggle"
+                aria-pressed={toolsOpen}
+                onClick={onToggleTools}
+                className={`font-display rounded-[5px] border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  toolsOpen
+                    ? 'border-sky-300 bg-sky-200 text-slate-950'
+                    : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                Tools {toolsOpen ? '▾' : '▸'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

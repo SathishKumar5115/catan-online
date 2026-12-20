@@ -222,6 +222,62 @@ export function computeBoardBounds(
   };
 }
 
+/**
+ * Tight bounds enclosing the island sand ring, foam line, and all outward harbors
+ * (badges at `harborOffsetFactor * s` with radius `0.31 * s` plus ratio pill below),
+ * padded by `marginFraction` (default 3%) on each side.
+ */
+export function computeTightBoardBounds(
+  board: BoardState,
+  hexSize: number,
+  harborOffsetFactor = 0.85,
+  marginFraction = 0.03,
+): BoundingBox {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const sandPad = 0.28 * hexSize;
+  for (const cid of board.topology.cornerIds) {
+    const pt = cornerToPixel(cid, hexSize);
+    if (pt.x - sandPad < minX) minX = pt.x - sandPad;
+    if (pt.y - sandPad < minY) minY = pt.y - sandPad;
+    if (pt.x + sandPad > maxX) maxX = pt.x + sandPad;
+    if (pt.y + sandPad > maxY) maxY = pt.y + sandPad;
+  }
+
+  const harbors = computeHarborGeometry(board, hexSize, harborOffsetFactor);
+  const badgeR = 0.34 * hexSize;
+  const pillExtraY = 0.3 * hexSize;
+  for (const h of harbors) {
+    const cx = h.badgeCenter.x;
+    const cy = h.badgeCenter.y;
+    if (cx - badgeR < minX) minX = cx - badgeR;
+    if (cx + badgeR > maxX) maxX = cx + badgeR;
+    if (cy - badgeR < minY) minY = cy - badgeR;
+    if (cy + badgeR + pillExtraY > maxY) maxY = cy + badgeR + pillExtraY;
+  }
+
+  const rawW = Math.max(1, maxX - minX);
+  const rawH = Math.max(1, maxY - minY);
+  const mx = rawW * marginFraction;
+  const my = rawH * marginFraction;
+  minX -= mx;
+  maxX += mx;
+  minY -= my;
+  maxY += my;
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
 export function tokenPips(token: number): number {
   return 6 - Math.abs(7 - token);
 }

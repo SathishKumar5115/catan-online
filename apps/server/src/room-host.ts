@@ -100,6 +100,7 @@ interface StoredMember {
 
 interface SeatDeadlineEntry {
   deadlineAt: number;
+  totalMs?: number;
   stepId: number;
 }
 
@@ -115,6 +116,7 @@ interface StoredRoomSnapshot {
   paused: boolean;
   deadlines: Record<number, SeatDeadlineEntry>;
   pausedRemainingMs: Record<number, number> | null;
+  pausedTotalMs?: Record<number, number> | null;
   mainDeadlineTurn: number | null;
   kickedTokens: string[];
   kickedAccountIds: string[];
@@ -1683,11 +1685,16 @@ export class RoomHost {
 
     const nowMs = this.now();
     const remaining: Record<number, number> = {};
+    const totals: Record<number, number> = {};
     for (const [seatStr, entry] of Object.entries(this.snap.deadlines)) {
-      remaining[Number(seatStr)] = Math.max(1, entry.deadlineAt - nowMs);
+      const seatNum = Number(seatStr);
+      const rem = Math.max(1, entry.deadlineAt - nowMs);
+      remaining[seatNum] = rem;
+      totals[seatNum] = entry.totalMs ?? rem;
     }
     this.snap.paused = true;
     this.snap.pausedRemainingMs = remaining;
+    this.snap.pausedTotalMs = totals;
 
     await this.persist();
     await this.syncAlarm();
@@ -1713,14 +1720,17 @@ export class RoomHost {
       for (const [seatStr, remMs] of Object.entries(
         this.snap.pausedRemainingMs,
       )) {
-        restored[Number(seatStr)] = {
+        const seatNum = Number(seatStr);
+        restored[seatNum] = {
           deadlineAt: nowMs + Math.max(1, remMs),
+          totalMs: this.snap.pausedTotalMs?.[seatNum] ?? Math.max(1, remMs),
           stepId,
         };
       }
     }
     this.snap.paused = false;
     this.snap.pausedRemainingMs = null;
+    this.snap.pausedTotalMs = null;
     this.snap.deadlines = restored;
 
     await this.drainAutopilotSeats();
@@ -1947,6 +1957,9 @@ export class RoomHost {
         // Same turn's running phase: keep running deadline + animation grace.
         nextDeadlines[seat] = {
           deadlineAt: prevEntry.deadlineAt + animationGraceMs,
+          totalMs:
+            (prevEntry.totalMs ?? (baseMs ?? this.disconnectedGraceMs)) +
+            animationGraceMs,
           stepId: gs.stepId,
         };
       } else if (
@@ -1957,16 +1970,21 @@ export class RoomHost {
         // Simultaneous discard: preserve remaining seats' existing deadlines.
         nextDeadlines[seat] = {
           deadlineAt: prevEntry.deadlineAt,
+          totalMs: prevEntry.totalMs ?? (baseMs ?? this.disconnectedGraceMs),
           stepId: gs.stepId,
         };
       } else if (baseMs !== null) {
+        const totalMs = baseMs + animationGraceMs;
         nextDeadlines[seat] = {
-          deadlineAt: nowMs + baseMs + animationGraceMs,
+          deadlineAt: nowMs + totalMs,
+          totalMs,
           stepId: gs.stepId,
         };
       } else if (isDisconnected) {
+        const totalMs = this.disconnectedGraceMs + animationGraceMs;
         nextDeadlines[seat] = {
-          deadlineAt: nowMs + this.disconnectedGraceMs + animationGraceMs,
+          deadlineAt: nowMs + totalMs,
+          totalMs,
           stepId: gs.stepId,
         };
       }
@@ -2003,6 +2021,7 @@ export class RoomHost {
         if (isDisconnected && !nextDeadlines[seat]) {
           nextDeadlines[seat] = {
             deadlineAt: nowMs + this.disconnectedGraceMs,
+            totalMs: this.disconnectedGraceMs,
             stepId: gs.stepId,
           };
         } else if (!isDisconnected) {
@@ -2198,18 +2217,22 @@ export class RoomHost {
       for (const [seatStr, remMs] of Object.entries(
         this.snap.pausedRemainingMs,
       )) {
+        const seatNum = Number(seatStr);
         seats.push({
-          seat: Number(seatStr),
+          seat: seatNum,
           deadlineAt: nowMs + remMs,
           remainingMs: remMs,
+          totalMs: this.snap.pausedTotalMs?.[seatNum] ?? remMs,
         });
       }
     } else {
       for (const [seatStr, entry] of Object.entries(this.snap.deadlines)) {
+        const rem = Math.max(0, entry.deadlineAt - nowMs);
         seats.push({
           seat: Number(seatStr),
           deadlineAt: entry.deadlineAt,
-          remainingMs: Math.max(0, entry.deadlineAt - nowMs),
+          remainingMs: rem,
+          totalMs: entry.totalMs ?? Math.max(1, rem),
         });
       }
     }
@@ -2290,6 +2313,13 @@ export class RoomHost {
         ? precomputedDeadline
         : this.buildDeadlineInfo();
 
+    const viewerDeadline =
+      you.seat !== null
+        ? deadline?.seats.find((s) => s.seat === you.seat)
+        : undefined;
+    const deadlineTotalMs =
+      viewerDeadline?.totalMs ?? deadline?.seats[0]?.totalMs ?? null;
+
     sendMsg(conn, {
       type: 'STATE',
       view,
@@ -2297,6 +2327,7 @@ export class RoomHost {
       room,
       you,
       deadline,
+      deadlineTotalMs,
     });
 
     if (
@@ -2589,7 +2620,14 @@ export class RoomHost {
       });
       return;
     }
+    // Clear deadlines before jumping so no alarm fires and no "timed out, autopilot played"
+    // notice is ever logged during a sandbox fast-forward.
+    this.snap.deadlines = {};
+    const noticesBefore = this.snap.notices.length;
     const result = await this.fastForwardForTest({ target, maxSteps: 2500 });
+    if (this.snap.notices.length > noticesBefore) {
+      this.snap.notices = this.snap.notices.slice(0, noticesBefore);
+    }
     if (!result.reached) {
       sendMsg(conn, {
         type: 'ERROR',

@@ -545,4 +545,120 @@ describe('sandbox mode: API auth, room isolation, controls, and zero side effect
       .get() as { cnt: number };
     expect(matchCount.cnt).toBe(1);
   });
+
+  it('sends full step deadlineTotalMs starting at 100% for sandbox owner on every step while dummy seats have no deadline, and Jump To logs no timeout notices', async () => {
+    let nowMs = 5_000_000;
+    const storage = new InMemoryDurableStorage();
+    const sockets = new Set<MockSocket>();
+    const host = new RoomHost({
+      roomCode: 'SBX333',
+      storage,
+      getConnections: () => sockets,
+      now: () => nowMs,
+      seed: 4242,
+      requireCreated: true,
+    });
+
+    await host.markCreated({
+      sandbox: true,
+      ownerAccountId: 'acc-admin',
+    });
+
+    const owner = new MockSocket('owner-timer');
+    owner.setMeta({
+      memberId: null,
+      sessionToken: 'tok-owner-timer',
+      isSpectator: false,
+      accountId: 'acc-admin',
+      accountDisplayName: 'Admin',
+      accountPreferredColor: 'red',
+    });
+    sockets.add(owner);
+    await host.onConnect(owner);
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'HELLO', sessionToken: 'tok-owner-timer' }),
+    );
+    await host.onMessage(owner, JSON.stringify({ type: 'SANDBOX_ADD_DUMMY' }));
+    await host.onMessage(owner, JSON.stringify({ type: 'SANDBOX_ADD_DUMMY' }));
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'SANDBOX_SET_KEEP_ORDER', keepLobbyOrder: true }),
+    );
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'UPDATE_SETTINGS', settings: { turnTimer: 60 } }),
+    );
+    await host.onMessage(owner, JSON.stringify({ type: 'START' }));
+
+    const latestState = () =>
+      [...owner.parsedMessages]
+        .reverse()
+        .find(
+          (m): m is Extract<ServerMessage, { type: 'STATE' }> =>
+            m.type === 'STATE',
+        )!;
+
+    // Step 1: setupSettlement (2 * 60s = 120_000ms), full ring (remainingMs === totalMs)
+    const s1 = latestState();
+    expect(s1.view.phase).toBe('setupSettlement');
+    expect(s1.deadline?.seats.map((d) => d.seat)).toEqual([0]);
+    expect(s1.deadlineTotalMs).toBe(120_000);
+    expect(s1.deadline?.seats[0]?.remainingMs).toBe(120_000);
+    expect(s1.deadline?.seats[0]?.totalMs).toBe(120_000);
+
+    // Place settlement -> setupRoad (60/2 = 30s + 1s build grace = 31_000ms), starts full!
+    const setAct = s1.legal!.actions.find((a) => a.type === 'PLACE_SETTLEMENT')!;
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'ACTION', action: setAct }),
+    );
+    const s2 = latestState();
+    expect(s2.view.phase).toBe('setupRoad');
+    expect(s2.deadlineTotalMs).toBe(31_000);
+    expect(s2.deadline?.seats[0]?.remainingMs).toBe(31_000);
+
+    // Place road -> Seat 1 (dummy) active, so NO deadline is set for dummy seat
+    const roadAct = s2.legal!.actions.find((a) => a.type === 'PLACE_ROAD')!;
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'ACTION', action: roadAct }),
+    );
+    const s3 = latestState();
+    expect(s3.view.activeSeat).toBe(1);
+    expect(s3.deadline).toBeNull();
+    expect(s3.deadlineTotalMs).toBeNull();
+
+    // Jump to setupDone -> Seat 0 beforeRoll (max(5, 60/12) = 5_000ms), starts full, ZERO timeout notices!
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'SANDBOX_JUMP_TO', target: 'setupDone' }),
+    );
+    const s4 = latestState();
+    expect(s4.view.phase).toBe('beforeRoll');
+    expect(s4.view.activeSeat).toBe(0);
+    expect(s4.deadlineTotalMs).toBe(5_000);
+    expect(s4.deadline?.seats[0]?.remainingMs).toBe(5_000);
+    expect(
+      s4.room.notices.some((n) => n.message.includes('timed out')),
+    ).toBe(false);
+
+    // Force a non-7 roll -> main phase (60s + animation grace), starts full!
+    await host.onMessage(
+      owner,
+      JSON.stringify({ type: 'SANDBOX_SET_NEXT_ROLL', dice: [2, 3] }),
+    );
+    const s4b = latestState();
+    await host.onMessage(
+      owner,
+      JSON.stringify({
+        type: 'ACTION',
+        action: { type: 'ROLL_DICE', stepId: s4b.view.stepId },
+      }),
+    );
+    const s5 = latestState();
+    expect(s5.view.phase).toBe('main');
+    expect(s5.deadlineTotalMs).toBeGreaterThanOrEqual(62_000);
+    expect(s5.deadline?.seats[0]?.remainingMs).toBe(s5.deadlineTotalMs);
+  });
 });

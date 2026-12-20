@@ -32,6 +32,7 @@ export interface UseGameRoomResult {
   view: PlayerView | null;
   legal: LegalActionsResult | null;
   deadline: RoomDeadlineInfo | null;
+  deadlineTotalMs: number | null;
   sandboxState: SandboxStateSnapshot | null;
   status: ConnectionStatus;
   clockOffsetMs: number;
@@ -90,6 +91,7 @@ export function useGameRoom(
   const [view, setView] = useState<PlayerView | null>(null);
   const [legal, setLegal] = useState<LegalActionsResult | null>(null);
   const [deadline, setDeadline] = useState<RoomDeadlineInfo | null>(null);
+  const [deadlineTotalMs, setDeadlineTotalMs] = useState<number | null>(null);
   const [sandboxState, setSandboxState] = useState<SandboxStateSnapshot | null>(
     null,
   );
@@ -145,6 +147,7 @@ export function useGameRoom(
       setView(null);
       setLegal(null);
       setDeadline(null);
+      setDeadlineTotalMs(null);
       setSandboxState(null);
       recentMessagesRef.current = [];
       setStatus('disconnected');
@@ -224,6 +227,7 @@ export function useGameRoom(
           setView(null);
           setLegal(null);
           setDeadline(null);
+          setDeadlineTotalMs(null);
           setSandboxState(null);
           setActionPending(false);
           pendingRejoinRef.current = null;
@@ -233,6 +237,9 @@ export function useGameRoom(
           setView(msg.view);
           setLegal(msg.legal);
           setDeadline(msg.deadline);
+          setDeadlineTotalMs(
+            msg.deadlineTotalMs ?? msg.deadline?.seats[0]?.totalMs ?? null,
+          );
           setActionPending(false);
           pendingRejoinRef.current = null;
         } else if (msg.type === 'SANDBOX_STATE') {
@@ -547,6 +554,7 @@ export function useGameRoom(
     view,
     legal,
     deadline,
+    deadlineTotalMs,
     sandboxState,
     status,
     clockOffsetMs,

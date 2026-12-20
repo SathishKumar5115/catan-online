@@ -18,8 +18,8 @@ import type { ArtManifest } from '../lib/art.js';
 import { RESOURCE_META, TERRAIN_COLORS } from '../lib/theme.js';
 import {
   buildCoastlinePolygon,
-  computeBoardBounds,
   computeHarborGeometry,
+  computeTightBoardBounds,
   cornerToPixel,
   edgeToPixels,
   gridToPixel,
@@ -65,6 +65,10 @@ interface BoardSvgProps {
   flyingCards: readonly FlyingCardAnim[];
   fitNonce: number;
   disabled: boolean;
+  /** Optional horizontal slide (px) when trade composer opens on narrow laptops */
+  slideRightPx?: number;
+  /** Reports measured left gap (px) from board container left edge to island bounds */
+  onLeftGapChange?: (leftGapPx: number) => void;
   onSelectSpot: (spot: PendingSpotSelection | null) => void;
   onConfirmSpot: (spot: PendingSpotSelection) => void;
 }
@@ -157,6 +161,8 @@ export function BoardSvg({
   flyingCards,
   fitNonce,
   disabled,
+  slideRightPx = 0,
+  onLeftGapChange,
   onSelectSpot,
   onConfirmSpot,
 }: BoardSvgProps) {
@@ -179,7 +185,7 @@ export function BoardSvg({
 
   const s = BOARD_HEX_SIZE;
   const bounds = useMemo(
-    () => computeBoardBounds(view.board, s, 1.3),
+    () => computeTightBoardBounds(view.board, s, 0.85, 0.03),
     [view.board, s],
   );
   const coastline = useMemo(
@@ -187,9 +193,36 @@ export function BoardSvg({
     [view.board, s],
   );
   const harbors = useMemo(
-    () => computeHarborGeometry(view.board, s, 0.62),
+    () => computeHarborGeometry(view.board, s, 0.85),
     [view.board, s],
   );
+
+  // Measure the horizontal sea gap to the left of the fitted board so the trade composer knows
+  // whether it needs to slide the board right to avoid covering any hex.
+  useEffect(() => {
+    if (!onLeftGapChange) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const svgScale = Math.min(
+        rect.width / bounds.width,
+        rect.height / bounds.height,
+      );
+      const renderedBoardW = bounds.width * svgScale;
+      const leftGap = Math.max(0, (rect.width - renderedBoardW) / 2);
+      onLeftGapChange(leftGap);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [bounds.width, bounds.height, onLeftGapChange]);
 
   const resetFit = useCallback(() => {
     setScale(1);
@@ -355,14 +388,13 @@ export function BoardSvg({
     return `${(cx - w / 2).toFixed(2)} ${(cy - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`;
   }, [bounds, scale, pan]);
 
-  const hitRadius = isTouch ? 18 : 15;
-  const spotRadius = 0.12 * s;
+  const hitRadius = isTouch ? 22 : 18;
+  const spotRadius = 0.2 * s;
   const robberHex = view.board.hexes.find((h) => h.id === view.robberHexId);
   const robberPos = robberHex
     ? gridToPixel(robberHex.x, robberHex.y, s)
     : { x: 0, y: 0 };
 
-  const seaUrl = manifest?.sea?.['1920'] ?? null;
   const robberUrl =
     manifest?.robber?.['256'] ?? manifest?.robber?.['128'] ?? null;
 
@@ -404,8 +436,11 @@ export function BoardSvg({
     if (pendingSpot.kind === 'road') {
       return edgeToPixels(pendingSpot.targetId, s).mid;
     }
+    // For robber, anchor at the selected hex's top corner so the bubble floats cleanly above it
     const hex = view.board.hexes.find((h) => h.id === pendingSpot.targetId);
-    return hex ? gridToPixel(hex.x, hex.y, s) : null;
+    if (!hex) return null;
+    const center = gridToPixel(hex.x, hex.y, s);
+    return { x: center.x, y: center.y - s };
   }, [pendingSpot, view.board.hexes, s]);
 
   const showSettlementSpots = activeMode === 'settlement';
@@ -413,7 +448,7 @@ export function BoardSvg({
   const showRoadSpots = activeMode === 'road';
   const showRobberSpots = activeMode === 'robber';
 
-  const confirmSize = 0.38 * s;
+  const confirmSize = 0.55 * s;
 
   return (
     <div
@@ -424,62 +459,43 @@ export function BoardSvg({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className="relative h-full w-full select-none overflow-hidden bg-[#1561A8] touch-none"
+      className="sea-surface relative h-full w-full select-none overflow-hidden touch-none"
     >
       <svg
         data-testid="catan-board-svg"
         viewBox={viewBox}
-        preserveAspectRatio="xMidYMid meet"
+        preserveAspectRatio={isPhone ? 'xMidYMin meet' : 'xMidYMid meet'}
+        style={{
+          transform: slideRightPx
+            ? `translateX(${slideRightPx}px)`
+            : undefined,
+          transition: reduceMotion ? 'none' : 'transform 200ms ease-out',
+        }}
         className="h-full w-full"
         role="img"
         aria-label={`Catan ${view.board.layout === 'ext56' ? '5-6 player' : 'base'} island board`}
       >
         <defs>
-          {seaUrl && (
-            <pattern
-              id="catan-sea-pattern"
-              patternUnits="userSpaceOnUse"
-              width="580"
-              height="326"
+          {/* Seamless 160px vector wave tile at 10% opacity over #1E62A8 */}
+          <pattern
+            id="catan-sea-waves"
+            patternUnits="userSpaceOnUse"
+            width="160"
+            height="160"
+          >
+            <g
+              fill="none"
+              stroke="#FFFFFF"
+              strokeOpacity="0.10"
+              strokeWidth="2.2"
+              strokeLinecap="round"
             >
-              {/* 2x2 mirrored tiling eliminates radial-lighting seams while keeping small ~40px wave curls */}
-              <image
-                href={seaUrl}
-                x="0"
-                y="0"
-                width="290"
-                height="163"
-                preserveAspectRatio="xMidYMid slice"
-              />
-              <image
-                href={seaUrl}
-                x="-580"
-                y="0"
-                width="290"
-                height="163"
-                transform="scale(-1, 1)"
-                preserveAspectRatio="xMidYMid slice"
-              />
-              <image
-                href={seaUrl}
-                x="0"
-                y="-326"
-                width="290"
-                height="163"
-                transform="scale(1, -1)"
-                preserveAspectRatio="xMidYMid slice"
-              />
-              <image
-                href={seaUrl}
-                x="-580"
-                y="-326"
-                width="290"
-                height="163"
-                transform="scale(-1, -1)"
-                preserveAspectRatio="xMidYMid slice"
-              />
-            </pattern>
-          )}
+              <path d="M0 24 Q20 14 40 24 T80 24 T120 24 T160 24" />
+              <path d="M0 64 Q20 54 40 64 T80 64 T120 64 T160 64" />
+              <path d="M0 104 Q20 94 40 104 T80 104 T120 104 T160 104" />
+              <path d="M0 144 Q20 134 40 144 T80 144 T120 144 T160 144" />
+            </g>
+          </pattern>
           <linearGradient id="confirm-tile-grad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#CDEEF7" />
             <stop offset="100%" stopColor="#8FD0E6" />
@@ -509,24 +525,21 @@ export function BoardSvg({
           </filter>
         </defs>
 
-        {/* Deep sea fill + small tiled sea wave pattern */}
+        {/* Flat deep sea blue #1E62A8 + seamless 160px wave pattern */}
         <rect
-          x={bounds.minX - 600}
-          y={bounds.minY - 600}
-          width={bounds.width + 1200}
-          height={bounds.height + 1200}
-          fill="#1561A8"
+          x={bounds.minX - 1000}
+          y={bounds.minY - 1000}
+          width={bounds.width + 2000}
+          height={bounds.height + 2000}
+          fill="#1E62A8"
         />
-        {seaUrl && (
-          <rect
-            x={bounds.minX - 600}
-            y={bounds.minY - 600}
-            width={bounds.width + 1200}
-            height={bounds.height + 1200}
-            fill="url(#catan-sea-pattern)"
-            opacity="0.88"
-          />
-        )}
+        <rect
+          x={bounds.minX - 1000}
+          y={bounds.minY - 1000}
+          width={bounds.width + 2000}
+          height={bounds.height + 2000}
+          fill="url(#catan-sea-waves)"
+        />
 
         {/* Island sand border (0.18*s wide) + sea-side foam line (#DFF3FA) */}
         {coastline.length > 0 && (
@@ -635,7 +648,7 @@ export function BoardSvg({
                   />
                 )}
 
-                {/* Legal robber target circle over tile's resource icon */}
+                {/* Legal robber target: whole hex translucent yellow highlight + 3px pulsing outline */}
                 {isLegalRobber &&
                   (() => {
                     const corners = view.board.topology.hexCorners[hex.id] ?? [];
@@ -661,20 +674,16 @@ export function BoardSvg({
                         onClick={() => activateTarget('robber', hex.id)}
                         onKeyDown={(e) => onSpotKeyDown(e, 'robber', hex.id)}
                       >
-                        <polygon points={ptsStr} fill="transparent" />
-                        <circle
-                          cx={center.x}
-                          cy={center.y - 0.24 * s}
-                          r={selected ? spotRadius * 1.45 : spotRadius * 1.3}
+                        <polygon
+                          points={ptsStr}
                           fill={
                             selected
-                              ? 'rgba(255,213,74,0.85)'
-                              : 'rgba(230,226,120,0.45)'
+                              ? 'rgba(255,235,59,0.42)'
+                              : 'rgba(255,235,59,0.30)'
                           }
-                          stroke={
-                            selected ? '#1A1A1A' : 'rgba(160,150,30,0.85)'
-                          }
-                          strokeWidth="2"
+                          stroke={selected ? '#FFD54A' : 'rgba(255,235,59,0.95)'}
+                          strokeWidth={selected ? '4' : '3'}
+                          strokeLinejoin="round"
                           className={
                             !selected && !reduceMotion
                               ? 'catan-legal-pulse'
@@ -708,13 +717,39 @@ export function BoardSvg({
           })}
         </g>
 
-        {/* Legal road spots (translucent yellow-green circles at edge midpoint) */}
+        {/* Legal road spots (translucent road-shaped bar along edge with dashed 2px stroke) */}
         {showRoadSpots && (
           <g aria-label="Legal road spots">
             {legalSpots.roadEdges.map((edgeId) => {
-              const { mid } = edgeToPixels(edgeId, s);
+              const { a, b } = edgeToPixels(edgeId, s);
               const selected =
                 pendingSpot?.kind === 'road' && pendingSpot.targetId === edgeId;
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const ux = dx / len;
+              const uy = dy / len;
+              const nx = -uy;
+              const ny = ux;
+              const inset = 0.2 * s;
+              const hw = (0.2 * s) / 2;
+              const hitHw = Math.max(hw * 2.1, hitRadius * 0.75);
+              const x1 = a.x + ux * inset;
+              const y1 = a.y + uy * inset;
+              const x2 = b.x - ux * inset;
+              const y2 = b.y - uy * inset;
+              const barPts = [
+                `${(x1 + nx * hw).toFixed(2)},${(y1 + ny * hw).toFixed(2)}`,
+                `${(x2 + nx * hw).toFixed(2)},${(y2 + ny * hw).toFixed(2)}`,
+                `${(x2 - nx * hw).toFixed(2)},${(y2 - ny * hw).toFixed(2)}`,
+                `${(x1 - nx * hw).toFixed(2)},${(y1 - ny * hw).toFixed(2)}`,
+              ].join(' ');
+              const hitPts = [
+                `${(x1 + nx * hitHw).toFixed(2)},${(y1 + ny * hitHw).toFixed(2)}`,
+                `${(x2 + nx * hitHw).toFixed(2)},${(y2 + ny * hitHw).toFixed(2)}`,
+                `${(x2 - nx * hitHw).toFixed(2)},${(y2 - ny * hitHw).toFixed(2)}`,
+                `${(x1 - nx * hitHw).toFixed(2)},${(y1 - ny * hitHw).toFixed(2)}`,
+              ].join(' ');
               return (
                 <g
                   key={`legal-road-${edgeId}`}
@@ -727,23 +762,18 @@ export function BoardSvg({
                   onClick={() => activateTarget('road', edgeId)}
                   onKeyDown={(e) => onSpotKeyDown(e, 'road', edgeId)}
                 >
-                  <circle
-                    cx={mid.x}
-                    cy={mid.y}
-                    r={hitRadius}
-                    fill="transparent"
-                  />
-                  <circle
-                    cx={mid.x}
-                    cy={mid.y}
-                    r={selected ? spotRadius * 1.15 : spotRadius}
+                  <polygon points={hitPts} fill="transparent" />
+                  <polygon
+                    points={barPts}
                     fill={
                       selected
                         ? 'rgba(255,213,74,0.85)'
-                        : 'rgba(230,226,120,0.45)'
+                        : 'rgba(255,235,59,0.45)'
                     }
-                    stroke={selected ? '#1A1A1A' : 'rgba(160,150,30,0.85)'}
+                    stroke={selected ? '#1A1A1A' : 'rgba(170,150,0,0.95)'}
                     strokeWidth="2"
+                    strokeDasharray={selected ? undefined : '5 3'}
+                    strokeLinejoin="miter"
                     className={
                       !selected && !reduceMotion
                         ? 'catan-legal-pulse'
@@ -822,13 +852,13 @@ export function BoardSvg({
                   <circle
                     cx={pt.x}
                     cy={pt.y}
-                    r={selected ? spotRadius * 1.15 : spotRadius}
+                    r={selected ? spotRadius * 1.12 : spotRadius}
                     fill={
                       selected
                         ? 'rgba(255,213,74,0.85)'
-                        : 'rgba(230,226,120,0.45)'
+                        : 'rgba(255,235,59,0.38)'
                     }
-                    stroke={selected ? '#1A1A1A' : 'rgba(160,150,30,0.85)'}
+                    stroke={selected ? '#1A1A1A' : 'rgba(170,150,0,0.9)'}
                     strokeWidth="2"
                     className={
                       !selected && !reduceMotion
@@ -842,11 +872,11 @@ export function BoardSvg({
           </g>
         )}
 
-        {/* Robber standing on upper half of hex so number token stays legible */}
+        {/* Robber standing beside the number tile (0.42*s left of hex centre, ~0.80*s tall) */}
         <g
           data-testid="board-robber"
           style={{
-            transform: `translate(${robberPos.x.toFixed(1)}px, ${(robberPos.y - 0.24 * s).toFixed(1)}px)`,
+            transform: `translate(${(robberPos.x - 0.42 * s).toFixed(1)}px, ${(robberPos.y + 0.04 * s).toFixed(1)}px)`,
             transition: reduceMotion
               ? 'none'
               : 'transform 0.55s cubic-bezier(0.22, 1, 0.36, 1)',
@@ -856,37 +886,47 @@ export function BoardSvg({
           {robberUrl ? (
             <image
               href={robberUrl}
-              x="-20"
-              y="-32"
-              width="40"
-              height="46"
+              x={(-0.34 * s).toFixed(2)}
+              y={(-0.4 * s).toFixed(2)}
+              width={(0.68 * s).toFixed(2)}
+              height={(0.8 * s).toFixed(2)}
               filter="url(#catan-shadow)"
             />
           ) : (
             <g filter="url(#catan-shadow)">
               <ellipse
                 cx="0"
-                cy="8"
-                rx="11"
-                ry="4.5"
+                cy={(0.28 * s).toFixed(2)}
+                rx={(0.22 * s).toFixed(2)}
+                ry={(0.08 * s).toFixed(2)}
                 fill="rgba(0,0,0,0.28)"
               />
               <path
-                d="M-10,8 C-10,-5 -5,-14 0,-17 C5,-14 10,-5 10,8 Z"
+                d={`M${(-0.2 * s).toFixed(2)},${(0.28 * s).toFixed(2)} C${(-0.2 * s).toFixed(2)},${(-0.04 * s).toFixed(2)} ${(-0.1 * s).toFixed(2)},${(-0.2 * s).toFixed(2)} 0,${(-0.25 * s).toFixed(2)} C${(0.1 * s).toFixed(2)},${(-0.2 * s).toFixed(2)} ${(0.2 * s).toFixed(2)},${(-0.04 * s).toFixed(2)} ${(0.2 * s).toFixed(2)},${(0.28 * s).toFixed(2)} Z`}
                 fill="#1E293B"
                 stroke="#1A1A1A"
                 strokeWidth="1.5"
               />
               <circle
                 cx="0"
-                cy="-20"
-                r="7"
+                cy={(-0.31 * s).toFixed(2)}
+                r={(0.14 * s).toFixed(2)}
                 fill="#1E293B"
                 stroke="#1A1A1A"
                 strokeWidth="1.5"
               />
-              <circle cx="-2.4" cy="-20" r="1.4" fill="#FDE047" />
-              <circle cx="2.4" cy="-20" r="1.4" fill="#FDE047" />
+              <circle
+                cx={(-0.045 * s).toFixed(2)}
+                cy={(-0.31 * s).toFixed(2)}
+                r={(0.026 * s).toFixed(2)}
+                fill="#FDE047"
+              />
+              <circle
+                cx={(0.045 * s).toFixed(2)}
+                cy={(-0.31 * s).toFixed(2)}
+                r={(0.026 * s).toFixed(2)}
+                fill="#FDE047"
+              />
             </g>
           )}
         </g>
@@ -928,7 +968,7 @@ export function BoardSvg({
             </g>
           ))}
 
-        {/* Colonist confirm bubble: 0.38*s rounded light-blue tile with white border floating 0.45*s above spot */}
+        {/* Colonist confirm bubble: 0.55*s rounded light-blue tile with 0.32*s icon floating 0.70*s above spot */}
         {pendingSpot && confirmAnchor && (
           <g
             data-board-interactive="true"
@@ -936,7 +976,7 @@ export function BoardSvg({
             role="button"
             tabIndex={0}
             aria-label={`Confirm ${pendingSpot.kind} placement`}
-            transform={`translate(${confirmAnchor.x.toFixed(2)}, ${(confirmAnchor.y - 0.45 * s).toFixed(2)})`}
+            transform={`translate(${confirmAnchor.x.toFixed(2)}, ${(confirmAnchor.y - 0.7 * s).toFixed(2)})`}
             className="cursor-pointer"
             onClick={() => onConfirmSpot(pendingSpot)}
             onKeyDown={(e) => {
@@ -951,7 +991,7 @@ export function BoardSvg({
           >
             {/* Pointer caret */}
             <polygon
-              points={`-5,${(confirmSize / 2 - 1).toFixed(1)} 5,${(confirmSize / 2 - 1).toFixed(1)} 0,${(confirmSize / 2 + 6).toFixed(1)}`}
+              points={`-6,${(confirmSize / 2 - 1).toFixed(1)} 6,${(confirmSize / 2 - 1).toFixed(1)} 0,${(confirmSize / 2 + 7).toFixed(1)}`}
               fill="#FFFFFF"
             />
             <rect
@@ -959,17 +999,17 @@ export function BoardSvg({
               y={(-confirmSize / 2).toFixed(2)}
               width={confirmSize.toFixed(2)}
               height={confirmSize.toFixed(2)}
-              rx="6"
+              rx="7"
               fill="url(#confirm-tile-grad)"
               stroke="#FFFFFF"
-              strokeWidth="2.4"
+              strokeWidth="2.5"
               filter="url(#catan-shadow)"
             />
-            <g transform="scale(0.68)">
+            <g transform="scale(0.58)">
               {pendingSpot.kind === 'settlement' && (
                 <SettlementPieceSvg
                   x={0}
-                  y={4}
+                  y={6}
                   hexSize={s}
                   color={viewerColor}
                   colorBlind={colorBlind}
@@ -978,7 +1018,7 @@ export function BoardSvg({
               {pendingSpot.kind === 'city' && (
                 <CityPieceSvg
                   x={0}
-                  y={5}
+                  y={9}
                   hexSize={s}
                   color={viewerColor}
                   colorBlind={colorBlind}
@@ -986,8 +1026,8 @@ export function BoardSvg({
               )}
               {pendingSpot.kind === 'road' && (
                 <RoadPieceSvg
-                  a={{ x: -16, y: 10 }}
-                  b={{ x: 16, y: -10 }}
+                  a={{ x: -24, y: 14 }}
+                  b={{ x: 24, y: -14 }}
                   hexSize={s}
                   color={viewerColor}
                   colorBlind={colorBlind}
@@ -997,16 +1037,16 @@ export function BoardSvg({
                 (robberUrl ? (
                   <image
                     href={robberUrl}
-                    x="-12"
-                    y="-15"
-                    width="24"
-                    height="30"
+                    x={(-0.24 * s).toFixed(2)}
+                    y={(-0.28 * s).toFixed(2)}
+                    width={(0.48 * s).toFixed(2)}
+                    height={(0.56 * s).toFixed(2)}
                   />
                 ) : (
                   <circle
                     cx="0"
                     cy="0"
-                    r="10"
+                    r="14"
                     fill="#1E293B"
                     stroke="#FFFFFF"
                     strokeWidth="2"

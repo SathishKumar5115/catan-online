@@ -51,7 +51,15 @@ export function ResourceGlyphSvg({
   }
 }
 
-export type CardDisplaySize = 'tiny' | 'xs' | 'sm' | 'phone' | 'hand' | 'lg';
+export type CardDisplaySize =
+  | 'tiny'
+  | 'xs'
+  | 'sm'
+  | 'offer'
+  | 'composer'
+  | 'phone'
+  | 'hand'
+  | 'lg';
 
 interface ResourceCardProps {
   resource: Resource | 'dev-generic' | 'card-back' | 'any';
@@ -71,7 +79,9 @@ const SIZE_CLASSES: Record<CardDisplaySize, string> = {
   tiny: 'h-[22px] w-[16px] rounded-[3px]',
   xs: 'h-[28px] w-[20px] rounded-[4px]',
   sm: 'h-[42px] w-[30px] rounded-[5px]',
-  phone: 'h-[56px] w-[40px] rounded-[6px]',
+  offer: 'h-[50px] w-[36px] rounded-[5px]',
+  composer: 'h-[56px] w-[40px] rounded-[6px]',
+  phone: 'h-[62px] w-[44px] rounded-[6px]',
   hand: 'h-[68px] w-[48px] rounded-[6px]',
   lg: 'h-[78px] w-[56px] rounded-[7px]',
 };

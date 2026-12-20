@@ -146,16 +146,18 @@ export function GameLogFeed({
               {showTurnDivider && (
                 <div className="my-1.5 border-t border-[#C9BD9C]" />
               )}
-              <div className="flex flex-wrap items-center gap-1 py-0.5">
+              <div className="block py-0.5 leading-[1.65]">
                 {line.actorColor && (
-                  <PlayerAvatar
-                    color={line.actorColor}
-                    colorBlind={colorBlind}
-                    size={16}
-                  />
+                  <span className="mr-1 inline-flex align-middle">
+                    <PlayerAvatar
+                      color={line.actorColor}
+                      colorBlind={colorBlind}
+                      size={16}
+                    />
+                  </span>
                 )}
                 {line.dice && (
-                  <span className="inline-flex items-center gap-0.5">
+                  <span className="mr-1 inline-flex items-center gap-0.5 align-middle">
                     <DieFace
                       value={line.dice[0]}
                       size={16}
@@ -168,51 +170,55 @@ export function GameLogFeed({
                     />
                   </span>
                 )}
-                <span>{line.text}</span>
-                {line.chips && line.chips.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5">
-                    {line.chips.map((c) => (
-                      <span
-                        key={c.resource}
-                        className="inline-flex items-center gap-0.5"
-                      >
-                        {c.count > 1 && (
-                          <span className="font-display text-[11px] font-extrabold">
-                            {c.count}×
-                          </span>
-                        )}
-                        <ResourceCard
-                          resource={c.resource}
-                          manifest={manifest}
-                          size="tiny"
-                        />
-                      </span>
-                    ))}
-                  </span>
-                )}
+                <span className="align-middle">{line.text}</span>
+                {line.chips &&
+                  line.chips.length > 0 &&
+                  line.chips.map((c) => (
+                    <span
+                      key={c.resource}
+                      className="ml-1 inline-flex items-center gap-0.5 align-middle"
+                    >
+                      {c.count > 1 && (
+                        <span className="font-display text-[11px] font-extrabold">
+                          {c.count}×
+                        </span>
+                      )}
+                      <ResourceCard
+                        resource={c.resource}
+                        manifest={manifest}
+                        size="tiny"
+                      />
+                    </span>
+                  ))}
                 {line.secondaryLabel &&
                   line.secondaryChips &&
                   line.secondaryChips.length > 0 && (
-                    <span className="inline-flex items-center gap-0.5">
-                      <span className="text-slate-600">
+                    <>
+                      <span className="ml-1 align-middle text-slate-600">
                         {line.secondaryLabel}
                       </span>
                       {line.secondaryChips.map((c) => (
-                        <ResourceCard
+                        <span
                           key={c.resource}
-                          resource={c.resource}
-                          manifest={manifest}
-                          size="tiny"
-                        />
+                          className="ml-0.5 inline-flex items-center align-middle"
+                        >
+                          <ResourceCard
+                            resource={c.resource}
+                            manifest={manifest}
+                            size="tiny"
+                          />
+                        </span>
                       ))}
-                    </span>
+                    </>
                   )}
                 {line.hiddenCardIcon && (
-                  <ResourceCard
-                    resource="card-back"
-                    manifest={manifest}
-                    size="tiny"
-                  />
+                  <span className="ml-1 inline-flex align-middle">
+                    <ResourceCard
+                      resource="card-back"
+                      manifest={manifest}
+                      size="tiny"
+                    />
+                  </span>
                 )}
               </div>
             </div>

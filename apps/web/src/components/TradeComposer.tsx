@@ -172,7 +172,7 @@ export function TradeComposer({
       className={
         isPhone
           ? 'fixed inset-x-0 bottom-0 z-40 px-2 pb-2'
-          : 'pointer-events-auto absolute bottom-2 left-2 z-30 w-[446px] max-w-[calc(100%-1rem)]'
+          : 'pointer-events-auto absolute bottom-2 left-2 z-30 w-[400px] max-w-[calc(100%-1rem)]'
       }
       role="dialog"
       aria-modal={isPhone}
@@ -189,7 +189,7 @@ export function TradeComposer({
                 key={`ask-pick-${res}`}
                 resource={res}
                 manifest={manifest}
-                size="sm"
+                size="composer"
                 badgeText={
                   initial.mode === 'offer' ? `${rates[res]}:1` : undefined
                 }
@@ -201,7 +201,7 @@ export function TradeComposer({
               <ResourceCard
                 resource="any"
                 manifest={manifest}
-                size="sm"
+                size="composer"
                 ariaLabel="Ask for any 1 card"
                 onClick={() => setAskWildcard((w) => w + 1)}
               />
@@ -264,7 +264,7 @@ export function TradeComposer({
                     resource={res}
                     manifest={manifest}
                     count={ask[res]}
-                    size="sm"
+                    size="composer"
                     ariaLabel={`Remove 1 ${res} from receive`}
                     onClick={() => removeAsk(res)}
                   />
@@ -274,7 +274,7 @@ export function TradeComposer({
                     resource="any"
                     manifest={manifest}
                     count={askWildcard}
-                    size="sm"
+                    size="composer"
                     ariaLabel="Remove 1 wildcard from receive"
                     onClick={() => setAskWildcard((w) => Math.max(0, w - 1))}
                   />
@@ -300,7 +300,7 @@ export function TradeComposer({
                     resource={res}
                     manifest={manifest}
                     count={give[res]}
-                    size="sm"
+                    size="composer"
                     ariaLabel={`Remove 1 ${res} from give`}
                     onClick={() => removeGive(res)}
                   />
@@ -386,7 +386,7 @@ export function TradeComposer({
                   <ResourceCard
                     resource={res}
                     manifest={manifest}
-                    size="sm"
+                    size="composer"
                     count={left}
                     dimmed={left === 0}
                     disabled={left === 0}

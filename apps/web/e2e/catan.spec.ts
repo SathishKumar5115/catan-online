@@ -547,7 +547,6 @@ test.describe('Catan Online Milestone 3b E2E', () => {
         await activeTradePage!.getByTestId('action-buy-dev-btn').isEnabled()
       ) {
         await activeTradePage!.getByTestId('action-buy-dev-btn').click();
-        await activeTradePage!.getByTestId('buy-dev-confirm-yes').click();
       }
 
       // 6. Development card played via DevCardsSheet
